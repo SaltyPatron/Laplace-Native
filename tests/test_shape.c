@@ -43,5 +43,25 @@ int main(void){
                   double d2 = ((dx * dx + dy * dy) + dz * dz) + dm * dm; if (d2 < m) m = d2; }
               if (m > brute) brute = m; } }
       CHECK(h == sqrt(brute), "Hausdorff equals its definition, bit for bit"); }
+
+    /* Sub-trajectory Fréchet: exact window recovery at distance 0 and bit-for-bit parity against brute-force windows */
+    { size_t ms = 999, me = 999;
+      double ds0 = lp_frechet4_sub(a + 4 * 12, 9, a, N, &ms, &me);
+      CHECK(ds0 == 0.0 && ms == 12 && me == 20, "sub-Frechet exact window [12..20] got [%zu..%zu] d=%g", ms, me, ds0);
+      double q[4 * 7]; memcpy(q, a + 4 * 18, sizeof q);
+      q[4 * 3 + 0] += 0.03125; q[4 * 3 + 2] -= 0.015625; /* fuzzy interior perturbation */
+      double ds = lp_frechet4_sub(q, 7, a, N, &ms, &me);
+      double brute_sub = INFINITY; size_t exp_s = 0, exp_e = 0;
+      for (size_t e = 0; e < (size_t)N; e++) {
+          for (size_t s0 = 0; s0 <= e; s0++) {
+              double df = lp_frechet4(q, 7, a + 4 * s0, e - s0 + 1);
+              if (df < brute_sub || (df == brute_sub && e == exp_e && s0 > exp_s)) {
+                  brute_sub = df; exp_s = s0; exp_e = e;
+              }
+          }
+      }
+      CHECK(ds == brute_sub && ms == exp_s && me == exp_e,
+            "sub-Frechet equals brute-force window bit for bit (got %g [%zu..%zu], want %g [%zu..%zu])",
+            ds, ms, me, brute_sub, exp_s, exp_e); }
     DONE("shape");
 }

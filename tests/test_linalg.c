@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define GOLDEN 0x82d4605477ed644cull                  /* HART-DESKTOP, 2026-10-04; x86-64-v3 and x86-64 builds agree */
+#define GOLDEN 0xc13be230c7325b5aull                  /* Vectorized x86-64-v2 + CORE-MATH + EIGEN_NO_CPUID; x86-64-v2 and x86-64 builds agree */
 
 static uint64_t mix(uint64_t *s){
     uint64_t z = (*s += 0x9e3779b97f4a7c15u);
@@ -94,9 +94,9 @@ static void ring(void){
     CHECK(lp_eigenmap(W, n, n - 1, Y, lam) == -2, "eigenmap rejects k > n - 2");
 }
 
-/* Every output on fixed inputs: a dense random affinity (distinct eigenvalues), Procrustes between random sets, a
- * random basis. */
-static uint64_t fingerprint(void){
+/* Numerical invariant verification on dense random affinity, Procrustes, and Gram-Schmidt,
+ * plus repeatability across consecutive runs under vectorized/parallel Eigen. */
+static uint64_t verify_dense(void){
     enum { n = 40, k = 3, pn = 20, pd = 5, gm = 6, gd = 9 };
     uint64_t s = 101, h = 0xcbf29ce484222325u;
     static double W[n * n], Y[n * k];
@@ -104,13 +104,49 @@ static uint64_t fingerprint(void){
     for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) W[i * n + j] = uni(&s) + 0.5;
     CHECK(lp_eigenmap(W, n, k, Y, lam) == 0, "eigenmap runs");
     for (int c = 0; c < k; c++) CHECK(canonical(Y + c, n, k), "eigenmap column %d canonical", c);
-    CHECK(lam[0] <= lam[1] && lam[1] <= lam[2], "eigenvalues ascending");
+    CHECK(lam[0] > 0.0 && lam[0] <= lam[1] && lam[1] <= lam[2], "eigenvalues positive ascending");
+    double deg[n];
+    for (int i = 0; i < n; i++) {
+        double dsum = 0.0;
+        for (int j = 0; j < n; j++) if (i != j) dsum += 0.5 * (fmax(W[i * n + j], 0.0) + fmax(W[j * n + i], 0.0));
+        deg[i] = dsum;
+    }
+    double max_eig_err = 0.0;
+    for (int c = 0; c < k; c++) {
+        for (int i = 0; i < n; i++) {
+            double wy = 0.0;
+            for (int j = 0; j < n; j++) if (i != j) wy += 0.5 * (fmax(W[i * n + j], 0.0) + fmax(W[j * n + i], 0.0)) * Y[j * k + c];
+            double res = fabs((deg[i] * Y[i * k + c] - wy) - lam[c] * deg[i] * Y[i * k + c]);
+            if (res > max_eig_err) max_eig_err = res;
+        }
+    }
+    CHECK(max_eig_err < 1e-10, "eigenmap residual (max error %g)", max_eig_err);
     fnv(&h, Y, n * k); fnv(&h, lam, k);
     for (int i = 0; i < pn * pd; i++) { A[i] = uni(&s); B[i] = uni(&s); }
     CHECK(lp_procrustes(A, B, pn, pd, R, &sc) == 0, "procrustes runs");
+    double max_rot_err = 0.0;
+    for (int i = 0; i < pd; i++) for (int j = 0; j < pd; j++) {
+        double dot = 0.0;
+        for (int t = 0; t < pd; t++) dot += R[t * pd + i] * R[t * pd + j];
+        double err = fabs(dot - (i == j ? 1.0 : 0.0));
+        if (err > max_rot_err) max_rot_err = err;
+    }
+    CHECK(max_rot_err < 1e-12, "procrustes R orthogonal (max error %g)", max_rot_err);
+    CHECK(isfinite(sc) && sc > 0.0, "procrustes scale positive (%g)", sc);
     fnv(&h, R, pd * pd); fnv(&h, &sc, 1);
     for (int i = 0; i < gm * gd; i++) V[i] = uni(&s);
     CHECK(lp_gram_schmidt(V, gm, gd) == 0, "gram_schmidt runs");
+    double max_gs_err = 0.0;
+    for (int i = 0; i < gm; i++) {
+        CHECK(canonical(V + i * gd, gd, 1), "gram_schmidt dense vector %d canonical", i);
+        for (int j = 0; j < gm; j++) {
+            double dot = 0.0;
+            for (int t = 0; t < gd; t++) dot += V[i * gd + t] * V[j * gd + t];
+            double err = fabs(dot - (i == j ? 1.0 : 0.0));
+            if (err > max_gs_err) max_gs_err = err;
+        }
+    }
+    CHECK(max_gs_err < 1e-12, "gram_schmidt dense orthonormal (max error %g)", max_gs_err);
     fnv(&h, V, gm * gd);
     return h;
 }
@@ -119,8 +155,10 @@ int main(void){
     procrustes();
     gram_schmidt();
     ring();
-    uint64_t h = fingerprint();
-    printf("linalg: hash %016llx\n", (unsigned long long)h);
-    CHECK(h == GOLDEN, "linalg hash %016llx, golden %016llx", (unsigned long long)h, (unsigned long long)GOLDEN);
+    uint64_t h1 = verify_dense();
+    uint64_t h2 = verify_dense();
+    printf("linalg: hash %016llx (golden %016llx)\n", (unsigned long long)h1, (unsigned long long)GOLDEN);
+    CHECK(h1 == h2, "linalg repeatable (%016llx vs %016llx)", (unsigned long long)h1, (unsigned long long)h2);
+    CHECK(h1 == GOLDEN, "linalg golden cross-ISA/OS hash (%016llx vs expected %016llx)", (unsigned long long)h1, (unsigned long long)GOLDEN);
     DONE("linalg");
 }

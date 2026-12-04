@@ -864,7 +864,8 @@ lp_safetensors *lp_safetensors_open(const void *bytes, size_t len){
                         break;
                     }
                 }
-                if (!st_ch(&r, '}') || !have_dt || !have_sh || !have_off || t.data_end < t.data_start) {
+                if (!st_ch(&r, '}') || !have_dt || !have_sh || !have_off || t.data_end < t.data_start ||
+                    st->data_offset > len || t.data_end > (uint64_t)(len - st->data_offset)) {
                     lp_free(t.name); goto fail;
                 }
                 if (st->count == cap) lp_reserve((void **)&st->tensors, &cap, st->count + 1, sizeof *st->tensors);
@@ -1121,7 +1122,14 @@ lp_gguf *lp_gguf_open(const void *bytes, size_t len){
     }
 
     size_t align = g->alignment;
+    if (pos > SIZE_MAX - (align - 1u)) goto fail;
     g->data_offset = (uint64_t)((pos + align - 1u) & ~(align - 1u));
+    if (g->data_offset > (uint64_t)len) goto fail;
+    uint64_t payload_len = (uint64_t)len - g->data_offset;
+    for (size_t i = 0; i < g->tensor_count; i++) {
+        const GgufTensor *t = &g->tensors[i];
+        if (t->offset > payload_len || (uint64_t)t->bytes > payload_len - t->offset) goto fail;
+    }
     return g;
 
 fail:

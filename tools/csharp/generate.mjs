@@ -189,9 +189,24 @@ for (const [id, r] of records) {
 for (const [ia, [el, n]] of inlineArrays)
   structs.push(`[InlineArray(${n})]\npublic struct ${ia}\n{\n    private ${el} _element0;\n}`);
 
-// Functions.
+// Functions: emit [LibraryImport("laplace")] strictly for LP_API symbols linked into the shared `laplace` library
+// (LP_SOURCES + text + linalg), excluding static-only MKL/OS targets (Laplace::model, Laplace::os).
+const cmakeTxt = fs.readFileSync(path.join(repoRoot, 'CMakeLists.txt'), 'utf8');
+const lpSrcMatch = cmakeTxt.match(/set\(LP_SOURCES\s+([^)]+)\)/s);
+if (!lpSrcMatch) fail('cannot locate set(LP_SOURCES ...) in CMakeLists.txt');
+const sharedRelFiles = [
+  ...lpSrcMatch[1].trim().split(/\s+/),
+  'src/text/text.c',
+  'src/text/ids.c',
+  'src/linalg/linalg.cpp',
+];
+const sharedSrcConcat = sharedRelFiles
+  .map(rel => fs.readFileSync(path.join(repoRoot, rel), 'utf8')).join('\n');
+const isSharedExport = (name) => new RegExp(`\\b${name}\\s*\\(`).test(sharedSrcConcat);
+
 const decls = [];
 for (const f of functions) {
+  if (!isSharedExport(f.name)) continue;
   const ret = f.type.slice(0, f.type.indexOf('(')).trim();
   const rt = cs(ret, f.name + ' return');
   const ps = f.params.map((p, i) => {

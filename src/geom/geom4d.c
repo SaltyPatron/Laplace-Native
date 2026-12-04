@@ -56,6 +56,48 @@ double lp_frechet4(const double *a, size_t na, const double *b, size_t nb){
     return r;
 }
 
+/* Sub-trajectory discrete Fréchet distance: aligns all of query a[0..na-1] onto the best contiguous window b[s..e]
+ * (0 <= s <= e < nb) in O(na * nb) using the same SIMD row_d2 kernel, returning the bottleneck distance and the
+ * tightest matching window [s, e] so b[e + 1 .. nb - 1] exposes the container's physicality continuation branch. */
+double lp_frechet4_sub(const double *a, size_t na, const double *b, size_t nb, size_t *match_start, size_t *match_end){
+    if (match_start) *match_start = 0;
+    if (match_end) *match_end = 0;
+    if (!na || !nb) return INFINITY;
+    lp_row_fn row = lp_kernels()->row_d2;
+    double *bx, *by, *bz, *bm, *mem = soa(b, nb, 3 * nb, &bx, &by, &bz, &bm);
+    double *c = bm + nb, *prev = c + nb, *cur = prev + nb;
+    size_t *sbase = lp_alloc(sizeof(size_t) * 2 * nb), *sprev = sbase, *scur = sprev + nb;
+    for (size_t i = 0; i < na; i++) {
+        row(a + 4 * i, bx, by, bz, bm, 0, nb, c);
+        if (i == 0) {
+            for (size_t j = 0; j < nb; j++) { cur[j] = c[j]; scur[j] = j; }
+        } else {
+            cur[0] = c[0] > prev[0] ? c[0] : prev[0];
+            scur[0] = sprev[0];
+            for (size_t j = 1; j < nb; j++) {
+                /* Among (prev[j-1], prev[j], cur[j-1]), take the smallest bottleneck; on exact ties prefer the
+                 * latest start index so the matched window [s, j] is as tight as possible. */
+                double best_p = prev[j - 1]; size_t best_s = sprev[j - 1];
+                if (prev[j] < best_p || (prev[j] == best_p && sprev[j] > best_s)) { best_p = prev[j]; best_s = sprev[j]; }
+                if (cur[j - 1] < best_p || (cur[j - 1] == best_p && scur[j - 1] > best_s)) { best_p = cur[j - 1]; best_s = scur[j - 1]; }
+                cur[j] = c[j] > best_p ? c[j] : best_p;
+                scur[j] = best_s;
+            }
+        }
+        double *td = prev; prev = cur; cur = td;
+        size_t *ts = sprev; sprev = scur; scur = ts;
+    }
+    double best = prev[0]; size_t bs = sprev[0], be = 0;
+    for (size_t j = 1; j < nb; j++) {
+        if (prev[j] < best) { best = prev[j]; bs = sprev[j]; be = j; }
+    }
+    if (match_start) *match_start = bs;
+    if (match_end) *match_end = be;
+    lp_free(sbase);
+    lp_free(mem);
+    return sqrt(best);
+}
+
 /* Discrete Fréchet distance with up to k interior vertices of each sequence skipped (k-outlier; cf. arXiv:2202.12824).
  * F[i][j][u][v]: the least largest gap of a walk ending at (a_i, b_j) that skipped u vertices of a and v of b. A step
  * of two along a sequence skips the vertex between. Three rows of i are kept. */

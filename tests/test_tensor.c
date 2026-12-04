@@ -102,6 +102,9 @@ static void test_safetensors_and_gguf(void){
     lp_buf st_buf = {0};
     write_u64_le(&st_buf, (uint64_t)jlen);
     lp_buf_put(&st_buf, json, jlen);
+    CHECK(lp_safetensors_open(st_buf.b, st_buf.n) == NULL, "lp_safetensors_open rejects truncated payload");
+    uint8_t st_payload[28] = {0};
+    lp_buf_put(&st_buf, st_payload, sizeof st_payload);
     lp_safetensors *st = lp_safetensors_open(st_buf.b, st_buf.n);
     CHECK(st != NULL, "lp_safetensors_open");
     if (st) {
@@ -139,6 +142,11 @@ static void test_safetensors_and_gguf(void){
     write_u64_le(&gb, 3u);
     write_u32_le(&gb, 30u); /* BF16 */
     write_u64_le(&gb, 0u);  /* offset */
+
+    CHECK(lp_gguf_open(gb.b, gb.n) == NULL, "lp_gguf_open rejects truncated payload");
+    while ((gb.n % 32u) != 0) lp_buf_byte(&gb, 0);
+    uint8_t gguf_payload[12] = {0};
+    lp_buf_put(&gb, gguf_payload, sizeof gguf_payload);
 
     lp_gguf *g = lp_gguf_open(gb.b, gb.n);
     CHECK(g != NULL, "lp_gguf_open");

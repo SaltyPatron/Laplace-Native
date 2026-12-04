@@ -416,6 +416,9 @@ LP_API double lp_distance4(const double a[4], const double b[4]);
  *   Hausdorff          the farthest any vertex of either lies from the other's vertices: order is ignored, so a
  *                      reversal or a reordering is nothing, and one stray vertex sets it */
 LP_API double lp_frechet4(const double *a, size_t na, const double *b, size_t nb);
+/* Sub-trajectory discrete Fréchet: min_{0 <= s <= e < nb} d_F(a, b[s..e]), setting *match_start = s and *match_end = e
+ * (either pointer may be NULL; ties prefer earliest end, then latest start, for the tightest container window). */
+LP_API double lp_frechet4_sub(const double *a, size_t na, const double *b, size_t nb, size_t *match_start, size_t *match_end);
 LP_API double lp_frechet4_outliers(const double *a, size_t na, const double *b, size_t nb, unsigned k);
 LP_API double lp_dtw4(const double *a, size_t na, const double *b, size_t nb, size_t *steps);   /* steps: the walk's length */
 LP_API size_t lp_edr4(const double *a, size_t na, const double *b, size_t nb, double eps);

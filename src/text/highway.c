@@ -507,8 +507,10 @@ const lp_bank *lp_highway_bank(const lp_highway *h, const char *name){
 const lp_bank *lp_highway_bank_of(const lp_highway *h, const lp_id *id, int32_t *bit){
     if (bit) *bit = -1;
     if (!h || !id) return NULL;
+    const Highway *mapped = (const Highway *)h;
     const lp_idindex *index = by_id(h); uint64_t probe = 0;
     for (int64_t i; (i = lp_idindex_find(index, id, &probe)) >= 0; ) {
+        if (h->rec[i].pad == LP_HIGHWAY_RETIRED || !record_active(mapped, (size_t)i)) continue;
         for (size_t k = 0; k < h->nbanks; k++) { const lp_list *l = h->bank[k].list; if (!l) continue;
             if ((size_t)i >= l->first && (size_t)i < (size_t)l->first + l->count) { uint32_t slot = (uint32_t)i - l->first;
                 const lp_bank *bank = h->bank + k;

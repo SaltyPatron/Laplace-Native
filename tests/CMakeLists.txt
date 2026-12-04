@@ -96,17 +96,19 @@ if(TARGET laplace_model)
   add_test(NAME knn COMMAND test_knn)
 endif()
 
-# linalg needs Eigen and Spectra. The same golden hash from an x86-64 build (SSE2, no FMA) shows the x86-64-v3 build
-# rounds as scalar code does.
+# linalg needs Eigen and Spectra. The same golden hash across x86-64 (SSE2), x86-64-v2, and x86-64-v3 (AVX2) builds
+# proves locked 128-bit Packet2d width and -ffp-contract=off never widen reduction lanes or contract FMA.
 if(TARGET laplace_linalg)
   lp_linalg_library(laplace_linalg_base ${LP_ISA_BASE})
-  foreach(lib laplace_linalg laplace_linalg_base)
+  lp_linalg_library(laplace_linalg_v3 ${LP_ISA_V3})
+  foreach(lib laplace_linalg laplace_linalg_base laplace_linalg_v3)
     add_executable(test_${lib} test_linalg.c)
     target_link_libraries(test_${lib} PRIVATE ${lib} ${LP_SYSLIBS})
     target_compile_options(test_${lib} PRIVATE ${LP_C_FLAGS})
   endforeach()
   add_test(NAME linalg COMMAND test_laplace_linalg)
   add_test(NAME linalg_base COMMAND test_laplace_linalg_base)
+  add_test(NAME linalg_v3 COMMAND test_laplace_linalg_v3)
 endif()
 
 # The installed package builds a consumer on its own (no source tree, no add_subdirectory).

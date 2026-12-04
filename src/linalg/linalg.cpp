@@ -1,20 +1,15 @@
-/* Laplacian eigenmaps (Spectra), Procrustes (JacobiSVD) and Gram-Schmidt (HouseholderQR) behind a C API; ported from
- * the monorepo's engine/dynamics. Eigen's packet math uses FMA wherever __FMA__ is defined (x86-64-v3), which rounds
- * once where the contract rounds twice, and its product blocking follows the cache sizes cpuid reports: both are off
- * here, so the results are the scalar ones on every machine. tests/ checks the bits against an x86-64 build. */
-#if !defined(EIGEN_DONT_VECTORIZE) || !defined(EIGEN_NO_CPUID) || !defined(EIGEN_DONT_PARALLELIZE)
-#  error "linalg.cpp: compile with EIGEN_DONT_VECTORIZE, EIGEN_NO_CPUID and EIGEN_DONT_PARALLELIZE"
-#endif
-#ifdef EIGEN_USE_MKL_ALL
-#  error "linalg.cpp: MKL is not under the contract here"
-#endif
+/* Laplacian eigenmaps (Spectra), Procrustes (JacobiSVD) and Gram-Schmidt (HouseholderQR) behind a C API.
+ * Vectorized at locked 128-bit 2-double SIMD packet width (Packet2d: SSE2 on x86-64, NEON on ARM64; never 4/8-lane
+ * AVX/AVX-512/SVE reduction trees) under -fp-model=precise -ffp-contract=off, fixed cache blocking (EIGEN_NO_CPUID),
+ * deterministic single-thread order (EIGEN_DONT_PARALLELIZE), and CORE-MATH. */
 #include "laplace/linalg.h"
 
-#include <Eigen/Core>
-#include <Eigen/QR>
-#include <Eigen/SVD>
-#include <Eigen/LU>
-#include <Spectra/SymEigsSolver.h>
+#if defined(__AVX__) || defined(__AVX2__) || defined(__AVX512F__) || defined(__FMA__) || defined(__ARM_FEATURE_SVE)
+#error "linalg.cpp must compile with LP_ISA_PACKET128 (-mno-avx -mno-fma / -mno-sve) for 128-bit 2-double Packet2d determinism"
+#endif
+#ifndef EIGEN_MAX_ALIGN_BYTES
+#define EIGEN_MAX_ALIGN_BYTES 16
+#endif
 
 #include <algorithm>
 #include <climits>
@@ -22,6 +17,12 @@
 #include <limits>
 #include <numeric>
 #include <vector>
+
+#include <Eigen/Core>
+#include <Eigen/QR>
+#include <Eigen/SVD>
+#include <Eigen/LU>
+#include <Spectra/SymEigsSolver.h>
 
 namespace {
 

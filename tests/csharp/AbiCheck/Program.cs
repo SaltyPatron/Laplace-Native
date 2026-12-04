@@ -1,6 +1,8 @@
 // The C# binding checked against Laplace-Native itself:
 //   AbiCheck C-LAYOUT.json   every struct's size and field offsets equal C's (abi.g.c prints them), then calls through
 //                            the library: identity, composition, JSON, hexadecimal.
+using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using Laplace.Native;
@@ -62,6 +64,18 @@ unsafe
     int* bp = stackalloc int[2];
     Check(LaplaceNative.lp_fisher_shares_bp(weights, null, 2, bp) && bp[0] == 2500 && bp[1] == 7500, "lp_fisher_shares_bp");
 
-    Console.WriteLine(failures == 0 ? $"csharp abi: {c.Count} layouts and the calls agree with C" : $"csharp abi: FAILED {failures}");
+    // Verify every generated P/Invoke method on LaplaceNative actually resolves in the shared library (zero missing exports).
+    nint lib = NativeLibrary.Load(LaplaceNative.Library);
+    int exportCount = 0;
+    foreach (var m in typeof(LaplaceNative).GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly))
+    {
+        if (m.IsSpecialName) continue;
+        exportCount++;
+        Check(NativeLibrary.TryGetExport(lib, m.Name, out var sym) && sym != nint.Zero, $"export present in laplace shared lib: {m.Name}");
+    }
+    Check(exportCount > 0, "LaplaceNative declares exported methods");
+    NativeLibrary.Free(lib);
+
+    Console.WriteLine(failures == 0 ? $"csharp abi: {c.Count} layouts, {exportCount} exports, and the calls agree with C" : $"csharp abi: FAILED {failures}");
     return failures == 0 ? 0 : 1;
 }

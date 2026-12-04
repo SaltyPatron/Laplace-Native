@@ -2,8 +2,9 @@
  *
  * In the library laplace_linalg, built when LAPLACE_EIGEN_DIR and LAPLACE_SPECTRA_DIR are set. Matrices are row-major
  * doubles. Every output is canonical: each vector's largest-magnitude component (the first, on a tie) is positive and
- * eigenvalues are in ascending order, so the same inputs give the same bits on every machine. Eigen is compiled
- * scalar (EIGEN_DONT_VECTORIZE: its packet math fuses with FMA under x86-64-v3) with fixed blocking (EIGEN_NO_CPUID).
+ * eigenvalues are in ascending order, so the same inputs give the same bits on every machine. Eigen is compiled at
+ * locked 128-bit 2-double packet width (Packet2d: SSE2 on x86-64, NEON on ARM64, no FMA) with fixed blocking
+ * (EIGEN_NO_CPUID) and deterministic single-thread order (EIGEN_DONT_PARALLELIZE).
  * Returns: 0, or -1 a null or non-finite argument, -2 a size out of range, -3 no convergence, -4 rank-deficient. */
 #ifndef LAPLACE_LINALG_H
 #define LAPLACE_LINALG_H
