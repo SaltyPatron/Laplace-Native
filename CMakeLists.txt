@@ -84,8 +84,6 @@ if(TARGET laplace::math)
   target_link_libraries(laplace_objects PRIVATE laplace::math)
 endif()
 
-laplace_path(LAPLACE_EIGEN_DIR "" "Eigen 3.4 checkout")
-laplace_path(LAPLACE_SPECTRA_DIR "" "Spectra 1.x checkout")
 file(TO_CMAKE_PATH "${LAPLACE_EIGEN_DIR}" LP_EIGEN)
 file(TO_CMAKE_PATH "${LAPLACE_SPECTRA_DIR}" LP_SPECTRA)
 set(LP_HAVE_ICU OFF)
