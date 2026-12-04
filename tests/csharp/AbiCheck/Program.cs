@@ -65,7 +65,7 @@ unsafe
     Check(LaplaceNative.lp_fisher_shares_bp(weights, null, 2, bp) && bp[0] == 2500 && bp[1] == 7500, "lp_fisher_shares_bp");
 
     // Verify every generated P/Invoke method on LaplaceNative actually resolves in the shared library (zero missing exports).
-    nint lib = NativeLibrary.Load(LaplaceNative.Library);
+    nint lib = NativeLibrary.Load(LaplaceNative.Library, typeof(LaplaceNative).Assembly, null);
     int exportCount = 0;
     foreach (var m in typeof(LaplaceNative).GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly))
     {

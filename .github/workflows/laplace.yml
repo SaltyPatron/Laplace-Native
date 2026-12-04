@@ -89,14 +89,6 @@ jobs:
         env:
           PRESET: ${{ matrix.preset }}
         run: ctest --test-dir "$LAPLACE_BUILD/Laplace-Native/$PRESET" --output-on-failure --output-junit "$RUNNER_TEMP/native-$PRESET.xml"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
-        continue-on-error: true
-        with:
-          name: native-${{ matrix.preset }}-${{ github.sha }}
-          path: ${{ runner.temp }}/native-${{ matrix.preset }}.xml
-          if-no-files-found: warn
-          retention-days: 1
       - name: Publish the inputs that passed local verification to shared runner cache
         if: matrix.preset == 'icx-release'
         run: |
@@ -107,15 +99,6 @@ jobs:
           chmod -R a+rX "$tmp_dir"
           rm -rf "$shared_root/$GITHUB_SHA"
           mv -T "$tmp_dir" "$shared_root/$GITHUB_SHA"
-      - name: Publish the inputs that passed local verification
-        if: matrix.preset == 'icx-release'
-        continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: native-prepared-inputs
-          path: ${{ runner.temp }}/native-inputs-${{ github.run_id }}-${{ github.run_attempt }}-icx-release
-          if-no-files-found: warn
-          retention-days: 1
   deploy:
     needs: native
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
