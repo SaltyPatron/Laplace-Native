@@ -108,7 +108,7 @@ extern "C" int lp_eigenmap(const double *W, size_t n, size_t k, double *Y, doubl
             Eigen::VectorXd f = F.col(col).cwiseProduct(s);
             canon(f);
             for (size_t i = 0; i < n; i++) Y[i * k + c] = f[(Eigen::Index)i];
-            if (lambda) lambda[c] = ev[col];
+            if (lambda) lambda[c] = std::max(0.0, ev[col]);
         }
         return 0;
     } catch (...) {

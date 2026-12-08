@@ -94,6 +94,19 @@ static void ring(void){
     CHECK(lp_eigenmap(W, n, n - 1, Y, lam) == -2, "eigenmap rejects k > n - 2");
 }
 
+/* Two disjoint 3-node paths: the second eigenvalue (Fiedler gap) is algebraically 0 and must never underflow < 0. */
+static void disconnected(void){
+    enum { n = 6 };
+    double W[n * n] = { 0 }, Y[n * 2] = { 0 }, lam[2] = { -1.0, -1.0 };
+    W[0 * n + 1] = W[1 * n + 0] = 0.813;
+    W[1 * n + 2] = W[2 * n + 1] = 0.791;
+    W[3 * n + 4] = W[4 * n + 3] = 0.3333333333333333;
+    W[4 * n + 5] = W[5 * n + 4] = 0.3333333333333333;
+    CHECK(lp_eigenmap(W, n, 2, Y, lam) == 0, "eigenmap runs on two disjoint components");
+    CHECK(lam[0] >= 0.0 && lam[0] < 1e-10, "disconnected Fiedler gap clamped to >= 0 (%.17g)", lam[0]);
+    CHECK(lam[1] > 0.1, "disconnected third eigenvalue positive (%.17g)", lam[1]);
+}
+
 /* Numerical invariant verification on dense random affinity, Procrustes, and Gram-Schmidt,
  * plus repeatability across consecutive runs under vectorized/parallel Eigen. */
 static uint64_t verify_dense(void){
@@ -155,6 +168,7 @@ int main(void){
     procrustes();
     gram_schmidt();
     ring();
+    disconnected();
     uint64_t h1 = verify_dense();
     uint64_t h2 = verify_dense();
     printf("linalg: hash %016llx (golden %016llx)\n", (unsigned long long)h1, (unsigned long long)GOLDEN);
