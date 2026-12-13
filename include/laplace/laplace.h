@@ -781,6 +781,10 @@ LP_API lp_ref   lp_text_decompose(lp_text *, const uint8_t *s, size_t n, lp_comp
  * punctuation and whitespace. Input must be valid nonempty UTF-8, as for
  * lp_text_decompose. The callback must not reuse this same context. */
 typedef void (*lp_text_segment_fn)(void *sink, size_t offset, size_t length, const lp_ref *value);
+/* Exclusive UTF-8 sentence ends of the last decomposition, including
+ * trailing separators as assigned by ICU. Returns the full count even
+ * when capacity is smaller. Read before reusing the text context. */
+LP_API size_t lp_text_sentence_ends(const lp_text *, size_t *ends, size_t capacity);
 LP_API lp_ref lp_text_segments(lp_text *, const uint8_t *s, size_t n, lp_text_segment_fn, void *sink);
 /* Record compositions and visit their word segments in the same decomposition.
  * A tier is Merkle DAG height (1 + max(child.tier)), not a lexical category;
@@ -801,10 +805,10 @@ typedef struct { lp_id id, from, claim; double cost, order; uint32_t hops; bool 
 LP_API lp_frontier *lp_frontier_new(void);
 LP_API void         lp_frontier_free(lp_frontier *);
 /* Reach id at this cost through claim from `from`; estimate is the remaining cost's lower bound (0 for Dijkstra).
- * Returns true if this is the cheapest chain to it so far. */
+ * Reopen on lower cost, or on equal cost with fewer hops. Returns true when queued. */
 LP_API bool lp_frontier_reach(lp_frontier *, const lp_id *id, const lp_id *from, const lp_id *claim, double cost,
                               double estimate, uint32_t hops);
-/* Close and return the open entity of least order, or NULL when none is open. */
+/* Pop the least open entry, or NULL if empty. A later relaxation may reopen it. */
 LP_API const lp_reached *lp_frontier_next(lp_frontier *);
 /* The least order among open entities, or infinity when none is open. */
 LP_API double lp_frontier_least(lp_frontier *);

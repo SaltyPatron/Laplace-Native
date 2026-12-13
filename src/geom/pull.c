@@ -34,11 +34,15 @@ static Entry heap_pop(lp_frontier *f){
 
 bool lp_frontier_reach(lp_frontier *f, const lp_id *id, const lp_id *from, const lp_id *claim, double cost, double estimate,
                        uint32_t hops){
-    bool fresh; size_t i = lp_idmap_put(f->at, id, &fresh); lp_reached *x = reached(f, (uint32_t)i);
-    if (!fresh && (x->closed || cost >= x->cost)) return false;
-    if (fresh) x->id = *id;
-    if (from) x->from = *from; else memset(&x->from, 0, sizeof x->from);
-    if (claim) x->claim = *claim; else memset(&x->claim, 0, sizeof x->claim);
+    /* The caller can hold several popped entries before relaxing any
+     * edge. Popping does not prove that the path cost is final. Copy
+     * predecessor values before growing the map that can own them. */
+    if (!isfinite(cost) || !isfinite(cost + estimate)) return false;
+    lp_id key = *id, parent = from ? *from : (lp_id){{0}}, edge = claim ? *claim : (lp_id){{0}};
+    bool fresh; size_t i = lp_idmap_put(f->at, &key, &fresh); lp_reached *x = reached(f, (uint32_t)i);
+    if (!fresh && (cost > x->cost || (cost == x->cost && hops >= x->hops))) return false;
+    x->id = key; x->from = parent; x->claim = edge;
+    x->closed = false;
     x->cost = cost; x->order = cost + estimate; x->hops = hops;
     heap_push(f, x->order, (uint32_t)i);
     return true;

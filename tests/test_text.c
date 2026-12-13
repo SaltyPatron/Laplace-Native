@@ -46,6 +46,15 @@ int main(void){
           && lp_id_eq(&recorded.id,&segmented.id), "recording and segment visits share one canonical decomposition");
     CHECK(lp_text_id(tx,"other",5,&ordinary) && segments.count == 9,
           "recording segment callbacks do not leak into the next text");
+    const char bilingual[] = "A\xe3\x80\x82\xe8\xaa\xb0\xef\xbc\x9f";
+    size_t ends[2] = {0,0};
+    CHECK(lp_text_id(tx,bilingual,sizeof bilingual-1,&ordinary), "mixed punctuation decomposition");
+    CHECK(lp_text_sentence_ends(tx,ends,1)==2 && ends[0]==4 && !ends[1],
+          "bounded sentence output preserves the full count");
+    CHECK(lp_text_sentence_ends(tx,ends,2)==2 && ends[1]==sizeof bilingual-1,
+          "ICU sentence ends are byte offsets into the original input");
+    CHECK(lp_text_id(tx,"A",1,&ordinary) && lp_text_sentence_ends(tx,ends,2)==1 && ends[0]==1,
+          "sentence boundaries are per decomposition");
     lp_text_free(segments.reader);
     lp_ref parts[16]; size_t n;
 

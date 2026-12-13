@@ -161,6 +161,12 @@ lp_ref lp_text_decompose(lp_text *c, const uint8_t *src, size_t n, lp_compose_fn
     return made(c, c->paras.v, c->paras.n);
 }
 
+size_t lp_text_sentence_ends(const lp_text *c,size_t *ends,size_t capacity){
+    size_t count = c && c->sb.n ? c->sb.n - 1 : 0;
+    if (ends) for (size_t i=0; i<count && i<capacity; i++) ends[i]=(size_t)c->sb.b[i+1];
+    return count;
+}
+
 lp_ref lp_text_segments(lp_text *c, const uint8_t *s, size_t n, lp_text_segment_fn visit, void *sink){
     return lp_text_decompose_segments(c, s, n, NULL, NULL, visit, sink);
 }

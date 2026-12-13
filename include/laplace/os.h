@@ -86,7 +86,8 @@ uint64_t os_monotonic_ns(void);
  * with errno set on failure or truncation. */
 int os_self_exe(char *buf, size_t cap);
 
-/* A program run to its end with its standard output and error in a log file (truncated) and, when var is non-NULL,
+/* A program run to its end with both streams sent to the parent's stderr when log is NULL,
+ * or to the named file (truncated) for explicit capture. When var is non-NULL,
  * one variable set in its environment: its exit status (128 on signal/NT-exception), or -1 if it could not be
  * started (errno set). */
 int os_run_logged(const char *exe, char *const argv[], const char *log, const char *var, const char *value);

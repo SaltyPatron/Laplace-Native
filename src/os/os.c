@@ -152,8 +152,8 @@ int os_self_exe(char *buf, size_t cap){
 }
 
 int os_run_logged(const char *exe, char *const argv[], const char *log, const char *var, const char *value){
-    if (!exe || !argv || !argv[0] || !log) { errno = EINVAL; return -1; }
-    int lfd = open(log, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (!exe || !argv || !argv[0]) { errno = EINVAL; return -1; }
+    int lfd = log ? open(log, O_WRONLY | O_CREAT | O_TRUNC, 0666) : fcntl(STDERR_FILENO, F_DUPFD, 3);
     if (lfd < 0) return -1;
     int nfd = open("/dev/null", O_RDONLY);
     int errpipe[2];
@@ -167,7 +167,8 @@ int os_run_logged(const char *exe, char *const argv[], const char *log, const ch
     if (pid == 0) {
         close(errpipe[0]);
         if (nfd >= 0) { dup2(nfd, 0); close(nfd); }
-        dup2(lfd, 1); dup2(lfd, 2); close(lfd);
+        if (dup2(lfd, 1) < 0 || dup2(lfd, 2) < 0) _exit(126);
+        if (lfd > 2) close(lfd);
         if (var) {
             if (value) setenv(var, value, 1);
             else unsetenv(var);
@@ -179,10 +180,11 @@ int os_run_logged(const char *exe, char *const argv[], const char *log, const ch
     }
     close(errpipe[1]); close(lfd); if (nfd >= 0) close(nfd);
     int child_err = 0;
-    ssize_t r = read(errpipe[0], &child_err, sizeof child_err);
+    ssize_t r;
+    do { r = read(errpipe[0], &child_err, sizeof child_err); } while (r < 0 && errno == EINTR);
     close(errpipe[0]);
     int st = 0;
-    waitpid(pid, &st, 0);
+    while (waitpid(pid, &st, 0) < 0) if (errno != EINTR) return -1;
     if (r == (ssize_t)sizeof child_err) { errno = child_err; return -1; }
     return WIFEXITED(st) ? WEXITSTATUS(st) : 128;
 }
@@ -624,9 +626,16 @@ static int run_logged(const char *exe, char *const argv[], const char *log, cons
     for (int i = 0; argv[i]; i++) { if (i && n + 1 < 32768) cmd[n++] = L' '; quote(cmd, &n, 32768, argv[i]); }
     cmd[n] = 0;
     SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
-    wchar_t *wl = wide(log), *we = wide(exe);
-    if (!wl || !we) { free(cmd); free(wl); free(we); errno = ENOMEM; return -1; }
-    HANDLE h = CreateFileW(wl, GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL); free(wl);
+    wchar_t *wl = log ? wide(log) : NULL, *we = wide(exe);
+    if ((log && !wl) || !we) { free(cmd); free(wl); free(we); errno = ENOMEM; return -1; }
+    HANDLE h = INVALID_HANDLE_VALUE;
+    if (log) {
+        h = CreateFileW(wl, GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        free(wl);
+    } else if (!DuplicateHandle(GetCurrentProcess(), GetStdHandle(STD_ERROR_HANDLE),
+                                GetCurrentProcess(), &h, 0, TRUE, DUPLICATE_SAME_ACCESS)) {
+        h = INVALID_HANDLE_VALUE;
+    }
     if (h == INVALID_HANDLE_VALUE) { free(cmd); free(we); errno = EACCES; return -1; }
     HANDLE in = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
     STARTUPINFOW si = { .cb = sizeof si }; si.dwFlags = STARTF_USESTDHANDLES;
