@@ -192,8 +192,9 @@ LP_API bool lp_graph_components(size_t n, lp_dag_child_reader reader, void *cont
 /* ---------------------------------------------------------------- UTF-8 */
 /* A codepoint's UTF-8 bytes; surrogates are written in the generalized 3-byte form. Returns the length, 1 to 4. */
 LP_API size_t lp_utf8_put(uint32_t cp, uint8_t out[4]);
-/* The codepoint at s[*i], advancing *i past it. Returns false, leaving *i, on a malformed sequence or a value outside
- * the codespace. */
+/* The codepoint at s[*i], advancing *i past it. Returns false without
+ * advancing at or beyond the end of the span, on malformed sequences or
+ * on values outside the codespace. */
 LP_API bool lp_utf8_next(const uint8_t *s, size_t n, size_t *i, uint32_t *cp);
 
 /* ---------------------------------------------------------------- fixed-point coordinates */

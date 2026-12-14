@@ -121,6 +121,18 @@ int main(void){
 
     r = lp_text_parts(tx, (const uint8_t *)"n", 1, parts, 16, &n);
     CHECK(r.tier == 0 && n == 1 && lp_tier0_codepoint(t0, &r.id) == 'n', "one codepoint is that codepoint");
+    {
+        const uint8_t adjacent[] = {'.', 'A', 0xc3, 0xa9};
+        size_t pos = 0;
+        uint32_t scalar = 0;
+        CHECK(!lp_utf8_next(adjacent, 0, &pos, &scalar) && pos == 0, "empty span cannot read adjacent bytes");
+        CHECK(lp_utf8_next(adjacent, 1, &pos, &scalar) && scalar == '.' && pos == 1, "punctuation segment");
+        CHECK(!lp_utf8_next(adjacent, 1, &pos, &scalar) && pos == 1 && scalar == '.', "end of segment is final");
+        pos = 2;
+        CHECK(!lp_utf8_next(adjacent, 1, &pos, &scalar) && pos == 2, "beyond span");
+        CHECK(!lp_utf8_next(adjacent, 3, &pos, &scalar) && pos == 2, "scalar straddles boundary");
+        CHECK(lp_utf8_next(adjacent, 4, &pos, &scalar) && pos == 4 && scalar == 0xe9, "complete scalar");
+    }
     lp_text *surrogate_reader = lp_text_new(t0);
     CHECK(surrogate_reader != NULL, "independent generalized UTF-8 reader");
     for (uint32_t cp = 0xd800; cp <= 0xdfff; cp++) {
