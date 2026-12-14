@@ -46,3 +46,12 @@ slot	id	status	key
 42	4f99924d880b1bcf614df70295163b89	live	verb.stative
 43	78dbb4e1a59acbba87bc2e8e78f9eaa7	live	verb.weather
 44	d8852f353c34a7ca200570bf8126ad45	live	adj.ppl
+45	1efee99ad1d2b6e1df6a309c0c8068da	live	adv.contrast
+46	afb40595d3c9c686162a313d9db0c10c	live	adv.degree
+47	68ca15abbaa552349a54766576eaa68b	live	adv.domain
+48	ee7f7874d82d4943f254bf80df99066c	live	adv.focus
+49	5d3e729514cf11c4407754f6060bc7c3	live	adv.frequency
+50	fb8819c0884145be48bfed6a9e914699	live	adv.manner
+51	7ac60da422fb9c5066e166b7c6501678	live	adv.spatial
+52	b3c7d7fc7fa69e4bf5e21c0c4c0dc937	live	adv.speaker_oriented
+53	d2132fb7073ecedd1d57982c8f242006	live	adv.temporal
