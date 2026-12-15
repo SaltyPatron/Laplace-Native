@@ -180,8 +180,7 @@ static const void *flags_open(const char *spec){
 const lp_layout *lp_flags_map_branches(const char *base_path, uint32_t branches){
     const char *raw = base_path && *base_path ? base_path : lp_flags_path();
     if (!branches) {
-        const char *env = getenv("LAPLACE_TIER0_PROFILE");
-        if (!env || !*env) env = getenv("LAPLACE_TIER0_BRANCHES");
+        const char *env = lp_cfg_branch_slot(0);
         branches = env && *env ? lp_tier0_parse_branches(env) : LP_TIER0_BRANCH_ALL;
         if (!branches) return NULL;
     }

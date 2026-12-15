@@ -41,11 +41,21 @@ uint32_t lp_cpu_features(void){
     return cached = f;
 }
 
+static uint32_t cpu_active_cached = 0xFFFFFFFFu;
+static lp_kernel_set kernels; static int kernels_set; static lp_lock kernels_mu = LP_LOCK_INIT;
+
+void lp_cpu_reset_cache(void){
+    lp_lock_take(&kernels_mu);
+    __atomic_store_n(&cpu_active_cached, 0xFFFFFFFFu, __ATOMIC_RELEASE);
+    __atomic_store_n(&kernels_set, 0, __ATOMIC_RELEASE);
+    lp_lock_give(&kernels_mu);
+}
+
 uint32_t lp_cpu_active(void){
-    static uint32_t cached = 0xFFFFFFFFu;
+    uint32_t cached = __atomic_load_n(&cpu_active_cached, __ATOMIC_ACQUIRE);
     if (cached != 0xFFFFFFFFu) return cached;
     uint32_t f = lp_cpu_features();
-    const char *want = getenv("LAPLACE_ISA");
+    const char *want = lp_cfg_isa_slot();
     if (want) {
         uint32_t cap = !strcmp(want, "scalar") ? 0
                      : !strcmp(want, "sse2")   ? (LP_CPU_SSE2 | LP_CPU_SSE41)
@@ -55,7 +65,8 @@ uint32_t lp_cpu_active(void){
                      : 0xFFFFFFFFu;                                                         /* avx512vnni: all */
         f &= cap;
     }
-    return cached = f;
+    __atomic_store_n(&cpu_active_cached, f, __ATOMIC_RELEASE);
+    return f;
 }
 
 const char *lp_cpu_describe(uint32_t f){
@@ -70,7 +81,6 @@ const char *lp_cpu_describe(uint32_t f){
 }
 
 /* The kernels, chosen once for the process: the widest each has that the active level allows. */
-static lp_kernel_set kernels; static int kernels_set; static lp_lock kernels_mu = LP_LOCK_INIT;
 static void kernels_pick(void){
     uint32_t f = lp_cpu_active();
     kernels.scan = lp_scan_scalar; kernels.row_d2 = lp_row_d2_scalar; kernels.interleave = lp_hilbert4_interleave_scalar;

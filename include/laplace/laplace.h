@@ -39,8 +39,16 @@ enum {
     LP_CPU_AMX     = 1u << 6
 };
 LP_API uint32_t    lp_cpu_features(void);    /* what this CPU supports */
-LP_API uint32_t    lp_cpu_active(void);      /* what the dispatcher uses (LAPLACE_ISA may lower it) */
+LP_API uint32_t    lp_cpu_active(void);      /* what the dispatcher uses (LAPLACE_ISA or configured ISA may lower it) */
 LP_API const char *lp_cpu_describe(uint32_t features);
+/* Process-level runtime configuration defaults supplied by a native or managed host.
+ * When authoritative != 0 (explicit --config / LpEngineConfig), non-empty values take precedence over getenv();
+ * when authoritative == 0 (auto-discovered config), explicit non-empty LAPLACE_* env vars still override.
+ * Passing NULL leaves a slot unchanged; passing "" clears it. PostgreSQL backends never call these. */
+LP_API void lp_configure_caches(const char *tier0_path, const char *flags_path,
+                                const char *highway_path, const char *chess_path, int authoritative);
+LP_API void lp_configure_branches(const char *tier0_branches, const char *highway_branches, int authoritative);
+LP_API void lp_configure_isa(const char *isa, int authoritative);
 /* Every Native operation measured on this machine, one line each on stdout (rate, ns per operation, bandwidth), each
  * SIMD kernel beside its scalar form; `laplace bench` prints it. */
 LP_API void        lp_bench(void);

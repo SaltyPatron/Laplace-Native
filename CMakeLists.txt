@@ -232,7 +232,7 @@ if(WIN32)
   list(APPEND LP_OS_OBJECTS $<TARGET_OBJECTS:lp_posix_regex>)
 endif()
 
-add_library(laplace_os STATIC src/os/os.c ${LP_OS_OBJECTS})
+add_library(laplace_os STATIC src/os/os.c src/os/os_config.c ${LP_OS_OBJECTS})
 target_include_directories(laplace_os PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
@@ -242,7 +242,7 @@ target_compile_options(laplace_os PRIVATE ${LP_C_FLAGS})
 if(WIN32)
   target_compile_definitions(laplace_os PRIVATE _CRT_SECURE_NO_WARNINGS)
 endif()
-target_link_libraries(laplace_os PUBLIC ${LP_SYSLIBS} $<$<NOT:$<PLATFORM_ID:Windows>>:${CMAKE_DL_LIBS}>)
+target_link_libraries(laplace_os PUBLIC laplace_static ${LP_SYSLIBS} $<$<NOT:$<PLATFORM_ID:Windows>>:${CMAKE_DL_LIBS}>)
 
 add_library(Laplace::laplace ALIAS laplace)
 add_library(Laplace::laplace_static ALIAS laplace_static)
@@ -317,6 +317,7 @@ if(PROJECT_IS_TOP_LEVEL)
       DEPENDS ${LP_PUBLIC_HEADERS} tools/csharp/api.c tools/csharp/generate.mjs tools/csharp/generate.cmake
       COMMENT "C# binding from the public headers" VERBATIM)
     add_custom_target(csharp_bindings ALL DEPENDS ${LP_CSHARP}/LaplaceNative.g.cs)
+    install(FILES ${LP_CSHARP}/LaplaceNative.g.cs ${LP_CSHARP}/Abi.g.cs DESTINATION csharp)
     add_executable(csharp_abi_c ${LP_CSHARP}/abi.g.c)
     target_link_libraries(csharp_abi_c PRIVATE laplace_static ${LP_SYSLIBS})
     if(LP_DOTNET AND LAPLACE_NATIVE_TESTS)

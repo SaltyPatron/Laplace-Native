@@ -30,6 +30,11 @@ target_link_libraries(test_os PRIVATE Laplace::os ${LP_SYSLIBS})
 target_compile_options(test_os PRIVATE ${LP_C_FLAGS})
 add_test(NAME test_os COMMAND test_os)
 
+add_executable(test_os_config test_os_config.c)
+target_link_libraries(test_os_config PRIVATE Laplace::os ${LP_SYSLIBS})
+target_compile_options(test_os_config PRIVATE ${LP_C_FLAGS})
+add_test(NAME test_os_config COMMAND test_os_config)
+
 # The kernels must agree with each other at every dispatch level: every test of a dispatched kernel (the vertex scan,
 # the distance rows under the shape measures with Hausdorff checked bit for bit against its definition, the S^3 angle
 # batch checked against lp_angle4 one point at a time, the Hilbert interleave, the int8 dot) runs again at every level.

@@ -104,6 +104,11 @@ void lp_beside(const char *path, const char *ending, char *out, size_t cap);
 /* Where a perf-cache that goes with tier 0 is: the environment's variable when it is set, else tier 0's path with
  * ending in place of its own (buf holds it). */
 const char *lp_tier0_sibling(const char *env, const char *ending, char *buf, size_t cap);
+/* Process-level configuration slot lookups backing lp_configure_caches/branches/isa (mapped.c, cpu.c). */
+const char *lp_cfg_cache_slot(const char *env_name);
+const char *lp_cfg_branch_slot(int is_highway);
+const char *lp_cfg_isa_slot(void);
+void lp_cpu_reset_cache(void);
 /* A layout file read line by line: each line that is not a comment split at tabs into at most max fields, and handed
  * to each. False if the file cannot be read. */
 bool lp_lines(const char *path, int max, void (*each)(void *ctx, char **field, int n), void *ctx);

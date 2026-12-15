@@ -412,8 +412,7 @@ size_t lp_highway_identifier_parts_for_id(const lp_highway *h,const lp_id *id,co
 const lp_highway *lp_highway_map_branches(const char *path, uint32_t branches){
     const char *raw = path && *path ? path : lp_highway_path();
     if (!branches) {
-        const char *env = getenv("LAPLACE_HIGHWAY_PROFILE");
-        if (!env || !*env) env = getenv("LAPLACE_HIGHWAY_BRANCHES");
+        const char *env = lp_cfg_branch_slot(1);
         branches = env && *env ? lp_highway_parse_branches(env) : LP_HIGHWAY_BRANCH_ALL;
         if (!branches) return NULL;
     }

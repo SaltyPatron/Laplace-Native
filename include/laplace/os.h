@@ -9,6 +9,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include "laplace/laplace.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -100,6 +101,96 @@ int os_run_captured(char *const argv[], int timeout_s, size_t cap, char **out, i
 /* Monotonic clock in seconds and failing-fast realloc shared by native tools and readers. */
 double now(void);
 void *xrealloc(void *p, size_t n);
+
+/* Unified process configuration loaded from laplace.config/v1, laplace.modular-client/v1 +
+ * laplace.modular-installation/v1, executable-relative bundle layout, and machine.env. */
+typedef struct {
+    char config_path[4096];       /* resolved primary JSON config path, or "" */
+    char installation_path[4096]; /* referenced installation.json path, or "" */
+    char machine_env_path[4096];  /* resolved machine.env path, or "" */
+    char bundle_root[4096];       /* <exe>/.. if packaged bundle detected, else "" */
+    char executable[4096];        /* os_self_exe */
+    char profile[128];            /* selected profile name, or "" */
+    char config_source[128];      /* "cli", "env", "client.json", "laplace.json", "bundle", "machine.env", "defaults" */
+
+    /* Database */
+    char conninfo[4096];
+    char db_host[256];
+    int  db_port;
+    char db_name[128];
+    char db_role[128];
+    char db_auth[32];
+    int  db_pool_size;
+
+    /* Paths */
+    char release[4096];
+    char tier0[4096];
+    char flags[4096];
+    char highway[4096];
+    char chess[4096];
+    char recipes[4096];
+    char grammars[4096];
+    char firmware[4096];
+    char chess_firmware[4096];
+    char manifest[4096];
+    char ucd[4096];
+    char syzygy[4096];
+    char data[4096];
+    char models[4096];
+    char work[4096];
+    char source[4096];
+    char engine[4096];
+
+    /* Runtime & Ingest Dials */
+    int      threads;
+    char     isa[32];
+    char     tier0_branches[128];
+    char     highway_branches[128];
+    uint64_t batch_mb;
+    uint64_t nodes_per_mb;
+    uint64_t publish_grain_bytes;
+    uint64_t working_set_bytes;
+    uint64_t record_window_bytes;
+    uint64_t stream_budget_bytes;
+    int      times;
+    int      unbounded;
+    int      couple_sql;
+    int      abi_trace;
+    int      trunks;
+    int      ingest_one;
+    int      profile_ingest;
+
+    /* MCP Service Settings */
+    char mcp_host[256];
+    int  mcp_port;
+    char mcp_token_file[4096];
+    int  mcp_token_explicit;      /* 1 ONLY when explicit_path or LAPLACE_CONFIG supplied mcp.token_file */
+    char mcp_ingest_logs[4096];
+    char mcp_ingest_runs[4096];
+    char code_source[256];
+    char code_ingest[4096];
+    int  code_bridge;
+    char code_bridge_language[32];
+    int  code_bridge_concepts;
+    int64_t code_hub;
+    int64_t code_nodes;
+
+    int  explicit_config;         /* 1 when loaded via --config / LAPLACE_CONFIG */
+} os_config_t;
+
+/* Load/reload process configuration. When explicit_path is non-NULL/non-empty, missing or malformed
+ * files/keys fail loud (returns false and writes reason into err). Calls lp_configure_caches/branches/isa. */
+bool os_config_init(const char *explicit_path, const char *profile_name, char *err, size_t err_cap);
+/* Thread-safe lazy accessor: initializes with (NULL, NULL) on first call if os_config_init was not called. */
+const os_config_t *os_config(void);
+/* Look up a named variable (LAPLACE_DATA, LAPLACE_MODELS, LAPLACE_SRC, LAPLACE_WORK, LAPLACE_UCD, HOME, etc.)
+ * respecting explicit_config > getenv > discovered os_config. */
+const char *os_config_var(const char *name);
+/* Resolve a CLI -d argument: NULL/"" -> os_config()->conninfo; contains '=' or '://' -> verbatim;
+ * bare database name -> substitutes dbname='<arg>' into os_config()->conninfo. */
+const char *os_config_resolve_conninfo(const char *arg, char *out, size_t cap);
+/* Format `--where` JSON description onto out. */
+void os_config_where_json(const char *implementation, lp_buf *out);
 
 #ifdef _WIN32
 /* The POSIX calls native tools use, on Windows: same names and semantics, so callers do not change. */

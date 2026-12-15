@@ -14,7 +14,7 @@
 #endif
 
 const char *lp_tier0_path(void){
-    const char *p = getenv("LAPLACE_TIER0");
+    const char *p = lp_cfg_cache_slot("LAPLACE_TIER0");
     return p && *p ? p : LP_TIER0_DEFAULT;
 }
 
@@ -323,8 +323,7 @@ const lp_tier0_record *lp_tier0_map_branches(const char *base_path, uint32_t bra
 
 const lp_tier0_record *lp_tier0_map(const char *path){
     if (!path || !*path) {
-        const char *prof = getenv("LAPLACE_TIER0_PROFILE");
-        if (!prof || !*prof) prof = getenv("LAPLACE_TIER0_BRANCHES");
+        const char *prof = lp_cfg_branch_slot(0);
         if (prof && *prof) return lp_tier0_map_branches(lp_tier0_path(), lp_tier0_parse_branches(prof));
         return lp_cached("tier0", lp_tier0_path(), tier0_open);
     }
