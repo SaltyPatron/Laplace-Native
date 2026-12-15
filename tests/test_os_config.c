@@ -7,6 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 static void write_text(const char *path, const char *text) {
     FILE *f = fopen(path, "wb");
@@ -29,9 +32,10 @@ int main(void) {
     if (!tmp || !*tmp) tmp = "/tmp";
 
     char dir[1024];
-    snprintf(dir, sizeof dir, "%s/lp_cfg_test_%d", tmp, (int)os_monotonic_ns() & 0xffff);
+    int len = snprintf(dir, sizeof dir, "%s/lp_cfg_test_%llu", tmp, (unsigned long long)os_monotonic_ns());
+    if (len < 0 || (size_t)len >= sizeof dir) return 1;
     os_slashes(dir);
-    mkdir(dir, 0755);
+    if (mkdir(dir, 0700) != 0) { perror(dir); return 1; }
 
     /* Isolate from host machine.env / ambient vars */
     char absent_me[1200];
@@ -149,5 +153,10 @@ int main(void) {
     unset_var("LAPLACE_WORKING_SET_BYTES");
 
     remove(bad_cfg); remove(v1_cfg); remove(inst_cfg); remove(cli_cfg); remove(svc_cfg); remove(bad_svc_cfg); remove(pin_cfg);
+#ifdef _WIN32
+    _rmdir(dir);
+#else
+    rmdir(dir);
+#endif
     DONE("test_os_config");
 }

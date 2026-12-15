@@ -642,9 +642,9 @@ static bool load_modular_installation(const char *path, const lp_json *client_js
                 return false;
             }
             const char *auth = lp_json_get_str(cli, conn_obj, "require_auth", NULL);
-            const char *sslmode = lp_json_get_str(cli, conn_obj, "sslmode", NULL);
             if (auth) copy_str(c->db_auth, sizeof c->db_auth, auth);
 #ifdef _WIN32
+            const char *sslmode = lp_json_get_str(cli, conn_obj, "sslmode", NULL);
             if (auth && strcmp(auth, "sspi")) {
                 lp_buf_free(&b); lp_json_free(j); free(txt);
                 return cfg_err(err, err_cap, "explicit Windows client require_auth must be 'sspi'");
