@@ -1,0 +1,9 @@
+# Frozen chess structural form slots. IDs compose each key's own Unicode text.
+slot	id	status	key
+0	f26287da3b3bf45c4bbc7e97772ff808	live	opening
+1	da28ceab3dac8d9ab79d563d9355aab3	live	middlegame
+2	f9b45a724cbc2d8b405b071e54b4aaf1	live	endgame
+3	6ee2c6c8a1b9ecf6727c90edfb046f3b	live	syzygy_7
+4	dd3e4e6df7da27645e59bec9781ca583	live	syzygy_5
+5	7552fdb9fbc286863289ec5a30fcc398	live	endgame_pawn
+6	4efb8258574cddf90ffa327d37886345	live	endgame_minor

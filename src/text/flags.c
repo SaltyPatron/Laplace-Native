@@ -296,7 +296,9 @@ bool lp_mask_merge(const lp_highway *h, lp_mask a, lp_mask b, lp_mask *out){
     if (!h || !out || !h->nbanks) return false;
     lp_mask known = 0;
     for (size_t i = 0; i < h->nbanks; i++) {
-        const lp_bank *bank = h->bank + i; lp_mask field = lp_mask_field(bank);
+        const lp_bank *bank = h->bank + i;
+        if (bank->offset >= LP_MASK_BITS) continue;
+        lp_mask field = lp_mask_field(bank);
         if (!field || (known & field) || !bank->list) return false;
         known |= field;
         lp_mask x = a & field, y = b & field;
@@ -315,4 +317,126 @@ bool lp_mask_add_id(const lp_highway *h, lp_mask *mask, const lp_id *id){
     lp_mask current = *mask & lp_mask_field(bank);
     if (!bank->flags && current && current != value) return false;
     return lp_mask_put(mask, bank, (uint32_t)slot);
+}
+
+uint32_t lp_bank_word(const lp_bank *bank){
+    if (!bank || !bank->width || bank->width > 64 || bank->offset >= LP_MASK256_BITS) return UINT32_MAX;
+    uint32_t shift = (uint32_t)(bank->offset & 63u);
+    if (shift + bank->width > 64u) return UINT32_MAX;
+    return (uint32_t)(bank->offset >> 6);
+}
+
+uint64_t lp_bank_word_field(const lp_bank *bank){
+    if (lp_bank_word(bank) >= LP_MASK256_WORDS) return 0;
+    uint32_t shift = (uint32_t)(bank->offset & 63u);
+    return (bank->width == 64 ? UINT64_MAX : ((UINT64_C(1) << bank->width) - 1u)) << shift;
+}
+
+void lp_mask256_zero(lp_mask256 *out){
+    if (!out) return;
+    out->w[0] = out->w[1] = out->w[2] = out->w[3] = 0;
+}
+
+void lp_mask256_from64(lp_mask m, lp_mask256 *out){
+    if (!out) return;
+    out->w[0] = m; out->w[1] = 0; out->w[2] = 0; out->w[3] = 0;
+}
+
+uint64_t lp_mask256_word(const lp_mask256 *mask, uint32_t word){
+    return (mask && word < LP_MASK256_WORDS) ? mask->w[word] : 0;
+}
+
+bool lp_mask256_has_bit(const lp_mask256 *mask, uint32_t bit){
+    return mask && bit < LP_MASK256_BITS && ((mask->w[bit >> 6] >> (bit & 63u)) & 1u) != 0;
+}
+
+bool lp_mask256_set_bit(lp_mask256 *mask, uint32_t bit){
+    if (!mask || bit >= LP_MASK256_BITS) return false;
+    mask->w[bit >> 6] |= UINT64_C(1) << (bit & 63u);
+    return true;
+}
+
+static bool mask256_slot(const lp_bank *bank, uint32_t slot, uint32_t *word_out, uint64_t *encoded){
+    uint32_t w = lp_bank_word(bank);
+    uint64_t field = lp_bank_word_field(bank);
+    if (w >= LP_MASK256_WORDS || !field || !bank->list || slot >= bank->list->count) return false;
+    uint32_t shift = (uint32_t)(bank->offset & 63u);
+    if (bank->flags) {
+        if (slot >= bank->width) return false;
+        *encoded = UINT64_C(1) << (shift + slot);
+    } else {
+        uint64_t value = (uint64_t)slot + 1u;
+        if (value > (field >> shift)) return false;
+        *encoded = value << shift;
+    }
+    *word_out = w;
+    return true;
+}
+
+bool lp_mask256_put(lp_mask256 *mask, const lp_bank *bank, uint32_t slot){
+    uint32_t w; uint64_t value;
+    if (!mask || !mask256_slot(bank, slot, &w, &value)) return false;
+    if (bank->flags) mask->w[w] |= value;
+    else mask->w[w] = (mask->w[w] & ~lp_bank_word_field(bank)) | value;
+    return true;
+}
+
+bool lp_mask256_has(const lp_mask256 *mask, const lp_bank *bank, uint32_t slot){
+    uint32_t w; uint64_t value;
+    if (!mask || !mask256_slot(bank, slot, &w, &value)) return false;
+    return bank->flags ? ((mask->w[w] & value) != 0) : ((mask->w[w] & lp_bank_word_field(bank)) == value);
+}
+
+int64_t lp_mask256_get(const lp_mask256 *mask, const lp_bank *bank){
+    uint32_t w = lp_bank_word(bank);
+    uint64_t field = lp_bank_word_field(bank);
+    if (!mask || w >= LP_MASK256_WORDS || !field || !bank->list || !bank->list->count) return -1;
+    uint32_t shift = (uint32_t)(bank->offset & 63u);
+    if (bank->flags ? bank->list->count > bank->width : (uint64_t)bank->list->count > (field >> shift)) return -1;
+    uint64_t value = (mask->w[w] & field) >> shift;
+    if (!value) return -1;
+    if (!bank->flags) return value <= bank->list->count ? (int64_t)(value - 1u) : -1;
+    uint64_t allowed = bank->list->count >= 64 ? UINT64_MAX : ((UINT64_C(1) << bank->list->count) - 1u);
+    if (value & ~allowed) return -1;
+    if (value & (value - 1u)) return -2;
+    uint32_t slot = 0; while (!(value & 1u)) { value >>= 1; slot++; }
+    return (int64_t)slot;
+}
+
+bool lp_mask256_clear(lp_mask256 *mask, const lp_bank *bank){
+    uint32_t w = lp_bank_word(bank);
+    uint64_t field = lp_bank_word_field(bank);
+    if (!mask || w >= LP_MASK256_WORDS || !field) return false;
+    mask->w[w] &= ~field;
+    return true;
+}
+
+bool lp_mask256_merge(const lp_highway *h, const lp_mask256 *a, const lp_mask256 *b, lp_mask256 *out){
+    if (!h || !a || !b || !out || !h->nbanks) return false;
+    uint64_t known[LP_MASK256_WORDS] = { 0, 0, 0, 0 };
+    for (size_t i = 0; i < h->nbanks; i++) {
+        const lp_bank *bank = h->bank + i;
+        uint32_t w = lp_bank_word(bank);
+        uint64_t field = lp_bank_word_field(bank);
+        if (w >= LP_MASK256_WORDS || !field || (known[w] & field) || !bank->list) return false;
+        known[w] |= field;
+        uint64_t x = a->w[w] & field, y = b->w[w] & field;
+        if ((x && lp_mask256_get(a, bank) == -1) || (y && lp_mask256_get(b, bank) == -1)) return false;
+        if (!bank->flags && x && y && x != y) return false;
+    }
+    for (uint32_t w = 0; w < LP_MASK256_WORDS; w++) {
+        if ((a->w[w] | b->w[w]) & ~known[w]) return false;
+    }
+    for (uint32_t w = 0; w < LP_MASK256_WORDS; w++) out->w[w] = a->w[w] | b->w[w];
+    return true;
+}
+
+bool lp_mask256_add_id(const lp_highway *h, lp_mask256 *mask, const lp_id *id){
+    if (!h || !mask || !id) return false;
+    int32_t slot; const lp_bank *bank = lp_highway_bank_of(h, id, &slot);
+    uint32_t w; uint64_t value;
+    if (!bank || slot < 0 || !mask256_slot(bank, (uint32_t)slot, &w, &value)) return false;
+    uint64_t current = mask->w[w] & lp_bank_word_field(bank);
+    if (!bank->flags && current && current != value) return false;
+    return lp_mask256_put(mask, bank, (uint32_t)slot);
 }

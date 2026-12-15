@@ -182,27 +182,53 @@ static void banks_check(const lp_highway *h, const lp_tier0_record *t0){
     lp_text *text = lp_text_new(t0); CHECK(text, "canonical text decomposer");
     if (!text) return;
     lp_mask occupied = 0, base = 0;
+    lp_mask256 occ256, base256;
+    lp_mask256_zero(&occ256); lp_mask256_zero(&base256);
     for (size_t i = 0; i < h->nbanks; i++) {
-        const lp_bank *bank = h->bank + i; lp_mask field = lp_mask_field(bank);
-        CHECK(field && !(occupied & field), "%s has a disjoint field in 64 bits", bank->name); occupied |= field;
+        const lp_bank *bank = h->bank + i;
+        uint32_t bw = lp_bank_word(bank);
+        uint64_t bf = lp_bank_word_field(bank);
+        CHECK(bw < LP_MASK256_WORDS && bf && !(occ256.w[bw] & bf), "%s has a disjoint field in 256 bits", bank->name);
+        if (bw < LP_MASK256_WORDS) occ256.w[bw] |= bf;
         CHECK(bank->list && bank->list->count, "%s has frozen identifier slots", bank->name);
-        if (bank->list && bank->list->count) CHECK(lp_mask_put(&base, bank, bank->list->count - 1), "pack %s's last slot", bank->name);
+        if (bank->list && bank->list->count)
+            CHECK(lp_mask256_put(&base256, bank, bank->list->count - 1), "pack256 %s's last slot", bank->name);
+        if (bank->offset < LP_MASK_BITS) {
+            lp_mask field = lp_mask_field(bank);
+            CHECK(field && !(occupied & field), "%s has a disjoint field in 64 bits", bank->name); occupied |= field;
+            if (bank->list && bank->list->count) CHECK(lp_mask_put(&base, bank, bank->list->count - 1), "pack %s's last slot", bank->name);
+        }
     }
     for (size_t i = 0; i < h->nbanks; i++) {
         const lp_bank *bank = h->bank + i; if (!bank->list) continue;
-        lp_mask field = lp_mask_field(bank);
+        uint32_t bw = lp_bank_word(bank);
+        uint64_t bf = lp_bank_word_field(bank);
         for (uint32_t slot = 0; slot < bank->list->count; slot++) {
-            lp_mask value = base;
-            CHECK(lp_mask_clear(&value, bank) && lp_mask_put(&value, bank, slot)
-                  && lp_mask_get(value, bank) == slot && lp_mask_has(value, bank, slot), "%s slot %u round trip", bank->name, slot);
-            CHECK((value & ~field) == (base & ~field), "%s slot %u leaves every other bank unchanged", bank->name, slot);
+            lp_mask256 v256 = base256;
+            CHECK(lp_mask256_clear(&v256, bank) && lp_mask256_put(&v256, bank, slot)
+                  && lp_mask256_get(&v256, bank) == slot && lp_mask256_has(&v256, bank, slot), "%s slot %u round trip (256)", bank->name, slot);
+            CHECK(bw < LP_MASK256_WORDS && (v256.w[bw] & ~bf) == (base256.w[bw] & ~bf), "%s slot %u leaves other banks in word unchanged", bank->name, slot);
             const lp_tier0_record *record = lp_highway_at(h, bank->list, slot);
-            lp_mask identity = 0;
-            CHECK(record && lp_mask_add_id(h, &identity, &record->id) && lp_mask_has(identity, bank, slot), "%s slot %u resolved by its content ID", bank->name, slot);
+            lp_mask256 id256; lp_mask256_zero(&id256);
+            CHECK(record && lp_mask256_add_id(h, &id256, &record->id) && lp_mask256_has(&id256, bank, slot), "%s slot %u resolved by its content ID (256)", bank->name, slot);
+            if (bank->offset < LP_MASK_BITS) {
+                lp_mask field = lp_mask_field(bank);
+                lp_mask value = base;
+                CHECK(lp_mask_clear(&value, bank) && lp_mask_put(&value, bank, slot)
+                      && lp_mask_get(value, bank) == slot && lp_mask_has(value, bank, slot), "%s slot %u round trip", bank->name, slot);
+                CHECK((value & ~field) == (base & ~field), "%s slot %u leaves every other bank unchanged", bank->name, slot);
+                lp_mask identity = 0;
+                CHECK(record && lp_mask_add_id(h, &identity, &record->id) && lp_mask_has(identity, bank, slot), "%s slot %u resolved by its content ID", bank->name, slot);
+            }
         }
-        lp_mask unchanged = base;
-        CHECK(!lp_mask_put(&unchanged, bank, bank->list->count) && unchanged == base, "%s rejects out-of-range slots without mutation", bank->name);
-        lp_mask zero = base; CHECK(lp_mask_clear(&zero, bank) && lp_mask_get(zero, bank) == -1, "%s has an unambiguous absent value", bank->name);
+        lp_mask256 unch256 = base256;
+        CHECK(!lp_mask256_put(&unch256, bank, bank->list->count) && !memcmp(&unch256, &base256, sizeof base256), "%s rejects out-of-range slots (256)", bank->name);
+        lp_mask256 z256 = base256; CHECK(lp_mask256_clear(&z256, bank) && lp_mask256_get(&z256, bank) == -1, "%s has an unambiguous absent value (256)", bank->name);
+        if (bank->offset < LP_MASK_BITS) {
+            lp_mask unchanged = base;
+            CHECK(!lp_mask_put(&unchanged, bank, bank->list->count) && unchanged == base, "%s rejects out-of-range slots without mutation", bank->name);
+            lp_mask zero = base; CHECK(lp_mask_clear(&zero, bank) && lp_mask_get(zero, bank) == -1, "%s has an unambiguous absent value", bank->name);
+        }
 
         char path[4096]; snprintf(path, sizeof path, "%s/slots/%s.tsv", LAPLACE_MANIFEST, bank->list->name);
         FILE *f = fopen(path, "r"); CHECK(f, "open frozen registry %s", path); if (!f) continue;

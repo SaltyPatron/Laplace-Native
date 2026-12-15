@@ -19,3 +19,12 @@ brown	Brown Corpus part-of-speech tag
 ptb	Penn Treebank part-of-speech tag
 wordnet-pos	WordNet part of speech
 webster-pos	Webster's Unabridged part of speech
+chess_phase	Chess position material phase
+chess_state	Chess position structural state
+chess_white	Chess White structural and tactical motifs
+chess_black	Chess Black structural and tactical motifs
+chess_variant	Chess variant law
+chess_termination	Chess game termination class
+chess_speed	Chess time control speed class
+chess_strength	Chess player strength band
+chess_game	Chess trajectory and game form flags

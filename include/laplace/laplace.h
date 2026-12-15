@@ -645,6 +645,9 @@ typedef struct { const lp_tier0_record *rec; size_t nrec; lp_list *list; size_t 
 #define LP_KIND_TUPLE    2
 #define LP_KIND_FILE     3
 #define LP_MASK_BITS     64
+#define LP_MASK256_BITS  256
+#define LP_MASK256_WORDS 4
+typedef struct { uint64_t w[LP_MASK256_WORDS]; } lp_mask256;
 /* Where the highway is: $LAPLACE_HIGHWAY, or tier 0's path with .highway in place of its ending. */
 LP_API const char *lp_highway_path(void);
 /* Memory-map the highway and read its layout (path.layout); NULL or "" maps lp_highway_path(). NULL if either is missing. */

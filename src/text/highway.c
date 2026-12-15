@@ -15,7 +15,12 @@ lp_highway_shard lp_highway_list_shard(const char *list_name){
     if (!strcmp(list_name, "kind") || !strcmp(list_name, "upos") || !strcmp(list_name, "deprel")
         || !strcmp(list_name, "lexfile") || !strcmp(list_name, "vnrole") || !strcmp(list_name, "wnframe")
         || !strcmp(list_name, "language") || !strcmp(list_name, "brown") || !strcmp(list_name, "ptb")
-        || !strcmp(list_name, "wordnet-pos") || !strcmp(list_name, "webster-pos"))
+        || !strcmp(list_name, "wordnet-pos") || !strcmp(list_name, "webster-pos")
+        || !strcmp(list_name, "chess_phase") || !strcmp(list_name, "chess_state")
+        || !strcmp(list_name, "chess_white") || !strcmp(list_name, "chess_black")
+        || !strcmp(list_name, "chess_variant") || !strcmp(list_name, "chess_termination")
+        || !strcmp(list_name, "chess_speed") || !strcmp(list_name, "chess_strength")
+        || !strcmp(list_name, "chess_game"))
         return LP_HIGHWAY_SHARD_CORE;
     if (!strcmp(list_name, "ili") || !strcmp(list_name, "Synset") || !strcmp(list_name, "wnsentence"))
         return LP_HIGHWAY_SHARD_WORDNET;
@@ -97,7 +102,7 @@ static void layout_line(void *ctx, char **f, int n){
         uint64_t width, offset;
         if (n != 8 || strlen(f[1]) >= sizeof h->bank[0].name || strlen(f[3]) >= sizeof h->bank[0].group
             || strlen(f[4]) >= sizeof h->bank[0].carrier || !number(f[5], 64, &width) || !width
-            || !number(f[6], 63, &offset) || offset + width > 64
+            || !number(f[6], LP_MASK256_BITS - 1, &offset) || (offset & 63u) + width > 64u
             || (strcmp(f[7], "enum") && strcmp(f[7], "flags"))) { r->bad = true; return; }
         lp_bank *banks = realloc(h->bank, (h->nbanks + 1) * sizeof *banks);
         if (!banks) { r->bad = true; return; } h->bank = banks;
@@ -105,10 +110,14 @@ static void layout_line(void *ctx, char **f, int n){
         snprintf(x->name, sizeof x->name, "%s", f[1]); snprintf(x->group, sizeof x->group, "%s", f[3]); snprintf(x->carrier, sizeof x->carrier, "%s", f[4]);
         x->width = (uint16_t)width; x->offset = (uint16_t)offset; x->flags = !strcmp(f[7], "flags");
         for (size_t i = 0; i < h->nlists; i++) if (!strcmp(h->list[i].name, f[2])) x->list = &h->list[i];
-        if (!x->list || !x->list->count || (x->flags ? x->list->count > width
-            : (uint64_t)x->list->count > (lp_mask_field(x) >> offset))) { r->bad = true; return; }
+        uint32_t xw = lp_bank_word(x);
+        uint64_t xf = lp_bank_word_field(x);
+        if (!x->list || !x->list->count || xw >= LP_MASK256_WORDS || !xf
+            || (x->flags ? x->list->count > width
+                : (uint64_t)x->list->count > (xf >> (offset & 63u)))) { r->bad = true; return; }
         for (size_t i = 0; i < h->nbanks; i++)
-            if (!strcmp(x->name, h->bank[i].name) || (lp_mask_field(x) & lp_mask_field(h->bank + i))) { r->bad = true; return; }
+            if (!strcmp(x->name, h->bank[i].name)
+                || (lp_bank_word(h->bank + i) == xw && (xf & lp_bank_word_field(h->bank + i)))) { r->bad = true; return; }
         h->nbanks++;
     }
     else if (!strcmp(kind, "edges")) {
@@ -513,7 +522,8 @@ const lp_bank *lp_highway_bank_of(const lp_highway *h, const lp_id *id, int32_t 
         for (size_t k = 0; k < h->nbanks; k++) { const lp_list *l = h->bank[k].list; if (!l) continue;
             if ((size_t)i >= l->first && (size_t)i < (size_t)l->first + l->count) { uint32_t slot = (uint32_t)i - l->first;
                 const lp_bank *bank = h->bank + k;
-                if (bank->flags ? slot >= bank->width : (uint64_t)slot + 1 > (lp_mask_field(bank) >> bank->offset)) continue;
+                uint64_t bf = lp_bank_word_field(bank);
+                if (!bf || (bank->flags ? slot >= bank->width : (uint64_t)slot + 1 > (bf >> (bank->offset & 63u)))) continue;
                 if (bit) *bit = (int32_t)slot; return bank; } }
     }
     return NULL;

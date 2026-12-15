@@ -99,6 +99,23 @@ LP_API bool lp_mask_merge(const lp_highway *highway, lp_mask a, lp_mask b, lp_ma
  * A different enum value already present is a conflict and leaves mask unchanged. */
 LP_API bool lp_mask_add_id(const lp_highway *highway, lp_mask *mask, const lp_id *id);
 
+/* Fixed-width 256-bit inline multi-bank carrier (4 x uint64_t, 32 bytes, zero arrays).
+ * Word 0 (bits 0..63) is identical to lp_mask; Words 1..3 (bits 64..255) hold governed
+ * structural form banks (each bank stays strictly inside one 64-bit word). */
+LP_API uint32_t lp_bank_word(const lp_bank *bank);
+LP_API uint64_t lp_bank_word_field(const lp_bank *bank);
+LP_API void     lp_mask256_zero(lp_mask256 *out);
+LP_API void     lp_mask256_from64(lp_mask m, lp_mask256 *out);
+LP_API uint64_t lp_mask256_word(const lp_mask256 *mask, uint32_t word);
+LP_API bool     lp_mask256_has_bit(const lp_mask256 *mask, uint32_t bit);
+LP_API bool     lp_mask256_set_bit(lp_mask256 *mask, uint32_t bit);
+LP_API bool     lp_mask256_put(lp_mask256 *mask, const lp_bank *bank, uint32_t slot);
+LP_API bool     lp_mask256_has(const lp_mask256 *mask, const lp_bank *bank, uint32_t slot);
+LP_API int64_t  lp_mask256_get(const lp_mask256 *mask, const lp_bank *bank);
+LP_API bool     lp_mask256_clear(lp_mask256 *mask, const lp_bank *bank);
+LP_API bool     lp_mask256_merge(const lp_highway *highway, const lp_mask256 *a, const lp_mask256 *b, lp_mask256 *out);
+LP_API bool     lp_mask256_add_id(const lp_highway *highway, lp_mask256 *mask, const lp_id *id);
+
 #ifdef __cplusplus
 }
 #endif

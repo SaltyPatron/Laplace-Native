@@ -1,0 +1,8 @@
+# Frozen chess structural form slots. IDs compose each key's own Unicode text.
+slot	id	status	key
+0	7928a2061b5c074fa80310be25782b92	live	ultrabullet
+1	e4114dc2169bc8a9e8e96b676440dc9f	live	bullet
+2	d29adabd52cdf8437286f0ca3b155cc9	live	blitz
+3	2d93dd033fbffb2deac60d1f2ba42ce9	live	rapid
+4	b361ed39fd382749f044b6c273ff60ad	live	classical
+5	4b06ac72f922c3da33c4d736d9692f32	live	correspondence

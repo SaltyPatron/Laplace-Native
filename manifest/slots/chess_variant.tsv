@@ -1,0 +1,12 @@
+# Frozen chess structural form slots. IDs compose each key's own Unicode text.
+slot	id	status	key
+0	9866a05ff853ff924486e84889c6b8ef	live	standard
+1	6c2ae5805b20e0346691c64fb31b1ee1	live	chess960
+2	9172f76da2b7fe6ff5cfbf2068507e99	live	crazyhouse
+3	ec4135f468096d68cbc534f54df598eb	live	king_of_the_hill
+4	c7878d042301520cd7c0aaa66ae9dab9	live	three_check
+5	50e599271ebca5eea7f98f86c5e7fba9	live	atomic
+6	4ca21eeac66e1abf3193d035a1591f5d	live	antichess
+7	3ff86014e6e4b4138f08f3e81e3421e0	live	horde
+8	098626bd62a2ba9e349055b832474538	live	racing_kings
+9	9d60380ceea06f49cd7a900db728fe4b	live	other_variant

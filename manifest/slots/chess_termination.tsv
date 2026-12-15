@@ -1,0 +1,12 @@
+# Frozen chess structural form slots. IDs compose each key's own Unicode text.
+slot	id	status	key
+0	105c95faa1f33424aea11ae1ea01c98a	live	mate
+1	3253e18fa9ac26d8274ec2ff51a322f1	live	resign
+2	621cd322ef037f1744ec94e86d118492	live	draw_agreement
+3	953e628540a5b320b7b6481c27f36a1a	live	draw_stalemate
+4	e47328737354f0bd10de3ac9ca12d115	live	repetition
+5	ebed58605bcf9e4019e210ac8acd137b	live	insufficient
+6	1a7cde0e474f91b3766b875fbc942666	live	fifty_move
+7	fe636ac07adc5670d513e216e20c57c5	live	time_forfeit
+8	7de5b7d7f58ff4475c53141030c02243	live	tablebase
+9	575c1096eecad8329bd8c71e5ff1a9ec	live	unterminated

@@ -1,0 +1,15 @@
+# Frozen chess structural form slots. IDs compose each key's own Unicode text.
+slot	id	status	key
+0	acf05bd582c629e006b2570a81c68082	live	white_to_move
+1	f6122e28951367e404915f0bdadf3461	live	black_to_move
+2	044d290eff9d42b97daad336bc844b29	live	white_in_check
+3	8d000a1039dbb98513e7bec4d4656381	live	black_in_check
+4	066f8a441471261b407ad1a74b409f84	live	checkmate
+5	d45b38ba1e8650eb65bc892f7e79336f	live	stalemate
+6	b6e844e31935c7d1fdb63746d98d0e79	live	white_castles_k
+7	b27f49707d0882b9cde3b4838137e385	live	white_castles_q
+8	7d9b78a120a8a4c0f8a908c5c20e64f3	live	black_castles_k
+9	eb367922da0b6b8ef38cb5ceaa49ed77	live	black_castles_q
+10	ac0c8cea29715ff74201b5745daae065	live	en_passant
+11	16f673ce83c42e3d4be319986226b04b	live	has_queens
+12	bfdb25c10acb5a938b3dfe9686cab770	live	opposite_bishops

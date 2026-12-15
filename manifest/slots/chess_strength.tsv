@@ -1,0 +1,9 @@
+# Frozen chess structural form slots. IDs compose each key's own Unicode text.
+slot	id	status	key
+0	1a48267cc74fbec3f04ac1275aeb7f75	live	novice
+1	20362029a213186b4be255dc1bb57efc	live	club
+2	0107d7d6fa83a943df0f56f6fa227dd9	live	expert
+3	008389f29f0448834d2864bcb52a51cc	live	master
+4	41b28c797125ce559a04fd1608c5cbe8	live	im
+5	c56134f43751c193a2e18963c18a0d06	live	gm
+6	7d8d180ca3892eedb01770b8d8107d1e	live	super_gm
