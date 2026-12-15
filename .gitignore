@@ -431,4 +431,6 @@ FodyWeavers.xsd
 # Laplace build trees
 /build/
 /out/
+# Sibling repositories pinned and checked out separately by ci-checkout.sh
 .operations/
+/.engine/Laplace-Engine/
