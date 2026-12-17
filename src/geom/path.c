@@ -4,6 +4,7 @@
  * way. And tuples: what a claim's parts are. */
 #include "laplace/laplace.h"
 #include "internal.h"
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -15,14 +16,27 @@ uint32_t lp_path_run(lp_path p, size_t i){ return lp_m_run(m_of(p, i)); }
 uint32_t lp_path_said(lp_path p, size_t i){ return lp_m_said(m_of(p, i)); }
 size_t lp_path_len(lp_path p){ size_t n = 0; for (size_t i = 0; i < p.n; i++) n += lp_path_run(p, i); return n; }
 
-size_t lp_path_expand(lp_path p, lp_id *out, size_t cap){
+size_t lp_path_expand_saids(lp_path p, lp_id *ids, uint32_t *saids, size_t cap){
     size_t n = 0;
     for (size_t i = 0; i < p.n; i++) {
-        uint32_t run = lp_path_run(p, i);
-        if (n < cap) { lp_id id = lp_path_id(p, i); for (uint32_t r = 0; r < run && n + r < cap; r++) out[n + r] = id; }
+        double m = m_of(p, i);
+        uint32_t run = lp_m_run(m);
+        if ((size_t)run > SIZE_MAX - n) { errno = EOVERFLOW; return 0; }
+        if (n < cap && (ids || saids)) {
+            lp_id id = ids ? lp_path_id(p, i) : (lp_id){{0}};
+            uint32_t said = saids ? lp_m_said(m) : 0u;
+            size_t emit = (size_t)run < cap - n ? (size_t)run : cap - n;
+            for (size_t r = 0; r < emit; r++) {
+                if (ids) ids[n + r] = id;
+                if (saids) saids[n + r] = said;
+            }
+        }
         n += run;
     }
     return n;
+}
+size_t lp_path_expand(lp_path p, lp_id *out, size_t cap){
+    return lp_path_expand_saids(p, out, NULL, out ? cap : 0);
 }
 size_t lp_path_decode(lp_path p, lp_vertex *out, size_t cap){
     for (size_t i = 0; i < p.n && i < cap; i++) {

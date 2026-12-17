@@ -41,5 +41,26 @@ int main(void){
         if (gb == nb) CHECK(!memcmp(got, want, 16 * nb), "trial %d: antecedents differ", trial);
     }
     free(buf); free(seq);
+    {
+        lp_id sp; lp_id_codepoint(' ', &sp);
+        lp_id ids[4] = { vocab[0], sp, vocab[1], vocab[2] };
+        uint64_t m[4] = {
+            lp_m_full(2, 0, 0, 0),
+            lp_m_full(1, 0, 0, 0),
+            lp_m_full(1, LP_SAID_CLAIM, 0, 0),
+            lp_m_full(1, 0, 0, 0)
+        };
+        uint8_t ebuf[512];
+        size_t elen = lp_ewkb_runs(ids, m, 4, ebuf, sizeof ebuf);
+        lp_path p = lp_path_of(ebuf, elen);
+        lp_id exp_ids[8]; uint32_t exp_saids[8];
+        size_t en = lp_path_expand_saids(p, exp_ids, exp_saids, 8);
+        CHECK(en == 5 && lp_id_eq(&exp_ids[0], &vocab[0]) && lp_id_eq(&exp_ids[1], &vocab[0])
+              && lp_id_eq(&exp_ids[3], &vocab[1]) && exp_saids[3] == LP_SAID_CLAIM, "lp_path_expand_saids");
+        exp_saids[3] = UINT32_MAX;
+        CHECK(lp_path_expand_saids(p, NULL, exp_saids, 3) == 5 &&
+              exp_saids[3] == UINT32_MAX, "RLE count includes positions beyond output capacity");
+        CHECK(lp_path_expand_saids(p, NULL, NULL, 0) == 5, "RLE length-only probe");
+    }
     DONE("follows");
 }

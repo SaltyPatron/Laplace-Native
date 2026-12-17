@@ -304,6 +304,9 @@ LP_API uint32_t lp_path_run(lp_path, size_t i);                              /* 
 LP_API size_t   lp_path_len(lp_path);                                        /* its constituents, each run written out */
 /* Its constituents in order, each run written out: returns how many there are; at most cap are written. */
 LP_API size_t lp_path_expand(lp_path, lp_id *out, size_t cap);
+/* Single-pass RLE expansion of both constituent IDs and per-vertex said roles (either output may be NULL).
+ * Returns total expanded count, or 0 with errno=EOVERFLOW on length overflow. */
+LP_API size_t lp_path_expand_saids(lp_path, lp_id *ids, uint32_t *saids, size_t cap);
 /* Its vertices as stored: ID, run, what each is said to be, and its spare bits' value. Returns the vertex count; at most cap are written. */
 LP_API size_t lp_path_decode(lp_path, lp_vertex *out, size_t cap);
 /* Merge optional said annotations over the same ordered constituent sequence.
