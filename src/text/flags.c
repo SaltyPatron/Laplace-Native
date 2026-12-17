@@ -13,6 +13,9 @@ _Static_assert(sizeof(lp_flags) == 32, "flags are 256 bits");
 typedef struct {
     lp_layout pub;
     uint32_t  branches;
+    const lp_field *f_gc, *f_wspace, *f_alpha;
+    uint64_t gc_sep_mask;
+    uint64_t gc_word_mask;
 } FlagsLayout;
 
 bool lp_name_same(const char *a, size_t al, const char *b, size_t bl){
@@ -174,6 +177,16 @@ static const void *flags_open(const char *spec){
     fl->branches = branches;
     Reading r = { &fl->pub, 0, 0 };
     if (!lp_lines(lp, 5, field_line, &r)) { free(fl); return NULL; }
+    fl->f_gc = lp_flags_field(&fl->pub, "gc");
+    fl->f_wspace = lp_flags_field(&fl->pub, "WSpace");
+    fl->f_alpha = lp_flags_field(&fl->pub, "Alpha");
+    if (fl->f_gc) {
+        for (uint32_t v = 0; v < fl->f_gc->nvalues && v < 64u; v++) {
+            char c0 = fl->pub.value[fl->f_gc->first + v].name[0];
+            if (c0 == 'C' || c0 == 'P' || c0 == 'Z') fl->gc_sep_mask |= UINT64_C(1) << v;
+            if (c0 == 'L' || c0 == 'N' || c0 == 'M') fl->gc_word_mask |= UINT64_C(1) << v;
+        }
+    }
     return &fl->pub;
 }
 
@@ -238,6 +251,59 @@ int32_t lp_flags_value(const lp_layout *l, const lp_field *f, const char *value)
     if (!f->nvalues) return lp_name_same("Y", 1, value, vl) || lp_name_same("Yes", 3, value, vl) || lp_name_same("true", 4, value, vl) ? 1
                           : lp_name_same("N", 1, value, vl) || lp_name_same("No", 2, value, vl) || lp_name_same("false", 5, value, vl) ? 0 : -1;
     return (int32_t)lp_name_find(&l->value[f->first], f->nvalues, sizeof(lp_value), offsetof(lp_value, name), offsetof(lp_value, say), value);
+}
+
+static bool fallback_is_separator_cp(uint32_t cp){
+    if (cp <= 0x20u || cp == 0x7Fu) return true;
+    if (cp < 0x80u) {
+        return cp == '!' || cp == '"' || cp == '#' || cp == '%' || cp == '&' || cp == '\''
+            || cp == '(' || cp == ')' || cp == '*' || cp == ',' || cp == '-' || cp == '.'
+            || cp == '/' || cp == ':' || cp == ';' || cp == '?' || cp == '@' || cp == '['
+            || cp == '\\' || cp == ']' || cp == '_' || cp == '{' || cp == '}';
+    }
+    if ((cp >= 0x80u && cp <= 0xA0u) || cp == 0xABu || cp == 0xBBu) return true;
+    if ((cp >= 0x2000u && cp <= 0x206Fu) || (cp >= 0x3000u && cp <= 0x303Fu) || cp == 0xFEFFu) return true;
+    if ((cp >= 0xFF01u && cp <= 0xFF0Fu) || (cp >= 0xFF1Au && cp <= 0xFF20u)
+        || (cp >= 0xFF3Bu && cp <= 0xFF40u) || (cp >= 0xFF5Bu && cp <= 0xFF65u)) return true;
+    return false;
+}
+
+bool lp_is_separator_cp(const lp_layout *l, uint32_t cp){
+    if (cp >= LP_NCP) return false;
+    if (l) {
+        const FlagsLayout *fl = (const FlagsLayout *)l;
+        if (fl->f_wspace && lp_flags_get(l, cp, fl->f_wspace)) return true;
+        if (fl->f_gc) {
+            uint32_t g = lp_flags_get(l, cp, fl->f_gc);
+            return g < 64u && ((fl->gc_sep_mask >> g) & 1u) != 0;
+        }
+    }
+    return fallback_is_separator_cp(cp);
+}
+
+bool lp_flags_is_word(const lp_layout *l, const char *utf8, size_t len){
+    if (!utf8 || !len) return false;
+    const FlagsLayout *fl = (const FlagsLayout *)l;
+    const uint8_t *s = (const uint8_t *)utf8;
+    size_t i = 0;
+    uint32_t cp = 0;
+    bool has_word = false;
+    while (i < len) {
+        if (!lp_utf8_next(s, len, &i, &cp)) return false;
+        if (fl && (fl->f_alpha || fl->f_gc)) {
+            if (fl->f_alpha && lp_flags_get(l, cp, fl->f_alpha)) { has_word = true; continue; }
+            if (fl->f_gc) {
+                uint32_t g = lp_flags_get(l, cp, fl->f_gc);
+                if (g < 64u && ((fl->gc_word_mask >> g) & 1u)) has_word = true;
+            }
+        } else {
+            if ((cp >= '0' && cp <= '9') || (cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z')
+                || (cp >= 0x80u && !fallback_is_separator_cp(cp))) {
+                has_word = true;
+            }
+        }
+    }
+    return has_word;
 }
 
 lp_mask lp_mask_field(const lp_bank *bank){

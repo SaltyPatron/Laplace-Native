@@ -6,6 +6,7 @@
 
 static uint64_t rng = 88172645463325252ull;
 static uint32_t next(void){ rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; return (uint32_t)rng; }
+static bool skip_match(void *ctx, const lp_id *id){ return lp_id_eq(id, (const lp_id *)ctx); }
 
 int main(void){
     lp_isa_or_skip();
@@ -41,6 +42,7 @@ int main(void){
         if (gb == nb) CHECK(!memcmp(got, want, 16 * nb), "trial %d: antecedents differ", trial);
     }
     free(buf); free(seq);
+    /* Shared path helpers: expand_saids, endpoints, role_mask, follows_ex/precedes_ex with skip, claim_decode */
     {
         lp_id sp; lp_id_codepoint(' ', &sp);
         lp_id ids[4] = { vocab[0], sp, vocab[1], vocab[2] };
@@ -61,6 +63,28 @@ int main(void){
         CHECK(lp_path_expand_saids(p, NULL, exp_saids, 3) == 5 &&
               exp_saids[3] == UINT32_MAX, "RLE count includes positions beyond output capacity");
         CHECK(lp_path_expand_saids(p, NULL, NULL, 0) == 5, "RLE length-only probe");
+        lp_id first, last;
+        CHECK(lp_path_endpoints(p, &first, &last) && lp_id_eq(&first, &vocab[0]) && lp_id_eq(&last, &vocab[2]), "lp_path_endpoints");
+        CHECK(lp_path_has_role_mask(p, 1u << LP_SAID_CLAIM) && !lp_path_has_role_mask(p, 1u << LP_SAID_RECORD), "lp_path_has_role_mask");
+
+        /* RLE-aware claim decode: [vocab[0] x2, vocab[2]] => subj=vocab[0], rel=vocab[0], obj=vocab[2], arity=3 */
+        lp_id c_ids[2] = { vocab[0], vocab[2] };
+        uint64_t c_m[2] = { lp_m_full(2, 0, 0, 0), lp_m_full(1, 0, 0, 0) };
+        uint8_t cbuf[512];
+        size_t clen = lp_ewkb_runs(c_ids, c_m, 2, cbuf, sizeof cbuf);
+        lp_claim_parts cp;
+        CHECK(lp_claim_decode(lp_path_of(cbuf, clen), &cp) && cp.arity == 3 && cp.has_relation
+              && lp_id_eq(&cp.subj, &vocab[0]) && lp_id_eq(&cp.rel, &vocab[0]) && lp_id_eq(&cp.obj, &vocab[2]),
+              "lp_claim_decode RLE run>=2");
+
+        /* Separator-skipping follows_ex / precedes_ex */
+        lp_id out_n[4]; bool hit_end = false, hit_start = false;
+        size_t nf = lp_path_follows_ex(p, &vocab[0], 1, skip_match, &sp, out_n, 4, &hit_end);
+        CHECK(nf == 2 && lp_id_eq(&out_n[0], &vocab[0]) && lp_id_eq(&out_n[1], &vocab[1]) && !hit_end, "lp_path_follows_ex skip");
+        size_t np_b = lp_path_precedes_ex(p, &vocab[1], 1, skip_match, &sp, out_n, 4, &hit_start);
+        CHECK(np_b == 1 && lp_id_eq(&out_n[0], &vocab[0]) && !hit_start, "lp_path_precedes_ex skip");
+        nf = lp_path_follows_ex(p, &vocab[2], 1, NULL, NULL, out_n, 4, &hit_end);
+        CHECK(nf == 0 && hit_end, "lp_path_follows_ex reaches_end");
     }
     DONE("follows");
 }

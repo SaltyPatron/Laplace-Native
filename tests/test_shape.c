@@ -62,6 +62,14 @@ int main(void){
       }
       CHECK(ds == brute_sub && ms == exp_s && me == exp_e,
             "sub-Frechet equals brute-force window bit for bit (got %g [%zu..%zu], want %g [%zu..%zu])",
-            ds, ms, me, brute_sub, exp_s, exp_e); }
+            ds, ms, me, brute_sub, exp_s, exp_e);
+      size_t dms = 0, dme = 0;
+      CHECK(lp_curve_distance4(LP_CURVE_FRECHET, 0, a, N, b, N, NULL, NULL) == lp_frechet4(a, N, b, N), "curve_distance4 frechet");
+      CHECK(lp_curve_distance4(LP_CURVE_FRECHET_SUB, 0, q, 7, a, N, &dms, &dme) == ds && dms == ms && dme == me, "curve_distance4 sub");
+      CHECK(lp_curve_distance4(LP_CURVE_FRECHET_OUTLIERS, 1.0, a, N, b, N, NULL, NULL) == lp_frechet4_outliers(a, N, b, N, 1), "curve_distance4 outliers");
+      CHECK(lp_curve_distance4(LP_CURVE_DTW, 0, a, N, b, N, NULL, &dme) == lp_dtw4(a, N, b, N, &steps) && dme == steps, "curve_distance4 dtw");
+      CHECK(lp_curve_distance4(LP_CURVE_EDR, 0.1, a, N, b, N, NULL, NULL) == (double)lp_edr4(a, N, b, N, 0.1), "curve_distance4 edr");
+      CHECK(lp_curve_distance4(LP_CURVE_HAUSDORFF, 0, a, N, b, N, NULL, NULL) == lp_hausdorff4(a, N, b, N), "curve_distance4 hausdorff");
+      CHECK(isnan(lp_curve_distance4((lp_curve_mode)99, 0, a, N, b, N, NULL, NULL)), "curve_distance4 invalid mode"); }
     DONE("shape");
 }

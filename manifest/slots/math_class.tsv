@@ -1,0 +1,17 @@
+# Frozen math structural form slots. IDs compose each key's own Unicode text.
+slot	id	status	key
+0	bd01a6e3dccfb4daea602d2629b5d42a	live	Ordinary
+1	47fbd3dd0f7d779fea5374aef74920f9	live	Large
+2	27179cb96360a32ccacb6cfbabdd5671	live	Binary
+3	9b14fab47d81d17dc72a807958b18248	live	Relation
+4	373e2bbbac1edebd952a23731424f8a0	live	Opening
+5	d120483c5bc53220751fbf74a4d5fdb1	live	Closing
+6	2c7c84038fc6b72c74e20c36923f1571	live	Punctuation
+7	f8efad02feffce9d1015b26acd6f6c20	live	Alphabetic
+8	25dffbd7aed61a2ceeae536add730fbc	live	Fence
+9	08505f36fbe814603aaa2650e60eb7c7	live	Diacritic
+10	24f34ba98d382187842827f5735b9191	live	Unary
+11	261076c75cd249fc5a5992716f0e85ae	live	Vary
+12	a57fa87da0a79902d3971b91ea10b61b	live	Glyph_Part
+13	a3e2d00b92ab3f04b2685f38164cb107	live	Space
+14	86fb10af9ff816d01f804f75972cb677	live	Special

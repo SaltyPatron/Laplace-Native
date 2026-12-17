@@ -216,6 +216,7 @@ ssize_t getline(char **line, size_t *cap, FILE *f);
 #define close _close
 #define isatty _isatty
 #define fileno _fileno
+#define CLOCK_REALTIME  0
 #define CLOCK_MONOTONIC 1
 #include <direct.h>
 #define mkdir(path, mode) _mkdir(path)

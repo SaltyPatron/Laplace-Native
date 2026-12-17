@@ -216,5 +216,34 @@ int main(void){
         CHECK(c1.db_probes == 9 && !lp_work_check(&fast, &c1)
               && lp_work_exceeded(&fast, &c1) == LP_LIMIT_DB_PROBES && c1.truncated == 1, "merged envelope check");
     }
+    /* UTF-8 overlong rejection, bounds guard, truncation, FNV-1a, NULL-safe helpers */
+    {
+        uint8_t out4[4];
+        CHECK(lp_utf8_put(LP_NCP, out4) == 0 && lp_utf8_put(0x110000u, out4) == 0, "lp_utf8_put rejects out-of-range cp");
+        const uint8_t over2[2] = { 0xC0, 0xAF };
+        const uint8_t over3[3] = { 0xE0, 0x80, 0xAF };
+        const uint8_t over4[4] = { 0xF0, 0x80, 0x80, 0xAF };
+        size_t pos = 0; uint32_t cp = 0;
+        CHECK(!lp_utf8_next(over2, 2, &pos, &cp) && pos == 0, "reject 2-byte overlong");
+        CHECK(!lp_utf8_next(over3, 3, &pos, &cp) && pos == 0, "reject 3-byte overlong");
+        CHECK(!lp_utf8_next(over4, 4, &pos, &cp) && pos == 0, "reject 4-byte overlong");
+        /* Surrogates remain valid in generalized UTF-8 */
+        const uint8_t surr[3] = { 0xED, 0xA0, 0x80 };
+        CHECK(lp_utf8_next(surr, 3, &pos, &cp) && cp == 0xD800u && pos == 3, "generalized UTF-8 keeps surrogates");
+        const char *u = "a\xE7\x8A\xACz"; /* "a犬z": 1 + 3 + 1 = 5 bytes */
+        CHECK(lp_utf8_truncate(u, 5, 5) == 5 && lp_utf8_truncate(u, 5, 4) == 4
+              && lp_utf8_truncate(u, 5, 3) == 1 && lp_utf8_truncate(u, 5, 2) == 1
+              && lp_utf8_truncate(u, 5, 1) == 1 && lp_utf8_truncate(u, 5, 0) == 0, "lp_utf8_truncate");
+        CHECK(lp_hash_bytes("", 0) == UINT64_C(14695981039346656037), "FNV-1a canonical offset basis");
+        lp_idmap_clear(NULL);
+        const lp_tier0_record *t0 = lp_tier0_map(LAPLACE_TIER0);
+        if (t0) {
+            lp_ref rc = lp_ref_codepoints(t0, (const uint8_t *)"hi", 2, NULL);
+            CHECK(rc.tier == 1, "lp_ref_codepoints NULL ok");
+            double pts[8];
+            CHECK(lp_text_scalar_curve(t0, (const uint8_t *)"a\xE7\x8A\xAC", 4, pts, 2) == 2
+                  && lp_text_scalar_curve(t0, over2, 2, pts, 2) == 0, "lp_text_scalar_curve");
+        }
+    }
     DONE("core");
 }

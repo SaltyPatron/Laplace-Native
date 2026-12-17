@@ -20,7 +20,10 @@ lp_highway_shard lp_highway_list_shard(const char *list_name){
         || !strcmp(list_name, "chess_white") || !strcmp(list_name, "chess_black")
         || !strcmp(list_name, "chess_variant") || !strcmp(list_name, "chess_termination")
         || !strcmp(list_name, "chess_speed") || !strcmp(list_name, "chess_strength")
-        || !strcmp(list_name, "chess_game"))
+        || !strcmp(list_name, "chess_game")
+        || !strcmp(list_name, "math_class") || !strcmp(list_name, "math_kind")
+        || !strcmp(list_name, "math_form") || !strcmp(list_name, "math_domain")
+        || !strcmp(list_name, "math_proof"))
         return LP_HIGHWAY_SHARD_CORE;
     if (!strcmp(list_name, "ili") || !strcmp(list_name, "Synset") || !strcmp(list_name, "wnsentence"))
         return LP_HIGHWAY_SHARD_WORDNET;

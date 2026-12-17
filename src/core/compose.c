@@ -59,7 +59,7 @@ bool lp_ref_compose_runs(const lp_ref *ch, const uint64_t *runs, size_t n, uint8
 }
 
 lp_ref lp_ref_codepoints(const lp_tier0_record *t0, const uint8_t *s, size_t n, bool *ok){
-    lp_ref r; memset(&r, 0, sizeof r); *ok = false;
+    lp_ref r; memset(&r, 0, sizeof r); if (ok) *ok = false;
     blake3_hasher h; blake3_hasher_init(&h); lp_coord_sum a = { { 0, 0, 0, 0 }, 0 }; size_t i = 0; uint32_t cp, first = 0;
     while (i < n) {
         if (!lp_utf8_next(s, n, &i, &cp)) return r;
@@ -69,8 +69,8 @@ lp_ref lp_ref_codepoints(const lp_tier0_record *t0, const uint8_t *s, size_t n, 
         blake3_hasher_update(&h, atom->id.b, 16); lp_coord_add(&a, atom->m);
     }
     if (!a.n) return r;
-    if (a.n == 1) { *ok = true; return lp_ref_atom(t0, first); }               /* one codepoint is that codepoint */
-    blake3_hasher_finalize(&h, r.id.b, 16); lp_coord_mean(&a, &r.c); r.tier = 1; *ok = true;
+    if (a.n == 1) { if (ok) *ok = true; return lp_ref_atom(t0, first); }               /* one codepoint is that codepoint */
+    blake3_hasher_finalize(&h, r.id.b, 16); lp_coord_mean(&a, &r.c); r.tier = 1; if (ok) *ok = true;
     return r;
 }
 static int same(const lp_ref *a, const lp_ref *b, size_t L){ for (size_t i = 0; i < L; i++) if (memcmp(&a[i].id, &b[i].id, 16)) return 0; return 1; }

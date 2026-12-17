@@ -718,24 +718,60 @@ int os_vsnprintf(char *out, size_t cap, const char *fmt, va_list ap){
     for (const char *p = fmt; *p; ) {
         if (*p != '%') { if (n + 1 < cap) out[n] = *p; n++; p++; continue; }
         const char *start = p++; int grouped = 0, width = -1, left = 0; size_t sl = 1; spec[0] = '%';
-        while (*p && strchr("'-+ #0", *p)) { if (*p == '\'') grouped = 1; else { if (*p == '-') left = 1; spec[sl++] = *p; } p++; }
-        if (*p == '*') { width = va_arg(ap, int); sl += (size_t)sprintf(spec + sl, "%d", width); p++; }
-        else { if (*p >= '0' && *p <= '9') width = atoi(p); while (*p >= '0' && *p <= '9') spec[sl++] = *p++; }
-        if (*p == '.') { spec[sl++] = *p++; if (*p == '*') { sl += (size_t)sprintf(spec + sl, "%d", va_arg(ap, int)); p++; } else while (*p >= '0' && *p <= '9') spec[sl++] = *p++; }
+        while (*p && strchr("'-+ #0", *p)) {
+            if (*p == '\'') grouped = 1;
+            else { if (*p == '-') left = 1; if (sl + 2 < sizeof spec) spec[sl++] = *p; }
+            p++;
+        }
+        if (*p == '*') {
+            width = va_arg(ap, int);
+            if (width < 0) { left = 1; width = width == INT_MIN ? INT_MAX : -width; if (!grouped && sl + 2 < sizeof spec) spec[sl++] = '-'; }
+            if (!grouped) {
+                int wlen = snprintf(spec + sl, sizeof spec - sl - 1, "%d", width);
+                if (wlen > 0 && sl + (size_t)wlen < sizeof spec - 1) sl += (size_t)wlen;
+            }
+            p++;
+        } else {
+            if (*p >= '0' && *p <= '9') width = atoi(p);
+            while (*p >= '0' && *p <= '9') { if (!grouped && sl + 2 < sizeof spec) spec[sl++] = *p; p++; }
+        }
+        if (*p == '.') {
+            if (sl + 2 < sizeof spec) spec[sl++] = *p;
+            p++;
+            if (*p == '*') {
+                int prec = va_arg(ap, int);
+                int plen = snprintf(spec + sl, sizeof spec - sl - 1, "%d", prec);
+                if (plen > 0 && sl + (size_t)plen < sizeof spec - 1) sl += (size_t)plen;
+                p++;
+            } else {
+                while (*p >= '0' && *p <= '9') { if (sl + 2 < sizeof spec) spec[sl++] = *p; p++; }
+            }
+        }
         char len[3] = ""; int ll = 0;
-        while (*p && strchr("hlLzjt", *p) && ll < 2) { len[ll++] = *p; spec[sl++] = *p++; }
-        char c = *p ? *p++ : 0; spec[sl++] = c; spec[sl] = 0;
+        while (*p && strchr("hlLzjt", *p) && ll < 2) { len[ll++] = *p; if (sl + 2 < sizeof spec) spec[sl++] = *p; p++; }
+        char c = *p ? *p++ : 0;
+        if (sl + 1 < sizeof spec) spec[sl++] = c;
+        spec[sl] = 0;
         int k;
+        char *heap = NULL;
+        size_t pcap = sizeof piece;
+        char *buf = piece;
         switch (c) {
         case '%': k = 1; piece[0] = '%'; piece[1] = 0; break;
         case 'd': case 'i':
             if (len[0] == 'l' && len[1] == 'l') k = snprintf(piece, sizeof piece, spec, va_arg(ap, long long));
-            else if (len[0] == 'z' || len[0] == 'j' || len[0] == 't' || len[0] == 'l') k = snprintf(piece, sizeof piece, spec, va_arg(ap, long long));
+            else if (len[0] == 'z') k = snprintf(piece, sizeof piece, spec, va_arg(ap, ssize_t));
+            else if (len[0] == 'j') k = snprintf(piece, sizeof piece, spec, va_arg(ap, intmax_t));
+            else if (len[0] == 't') k = snprintf(piece, sizeof piece, spec, va_arg(ap, ptrdiff_t));
+            else if (len[0] == 'l') k = snprintf(piece, sizeof piece, spec, va_arg(ap, long));
             else k = snprintf(piece, sizeof piece, spec, va_arg(ap, int));
             break;
         case 'u': case 'x': case 'X': case 'o':
             if (len[0] == 'l' && len[1] == 'l') k = snprintf(piece, sizeof piece, spec, va_arg(ap, unsigned long long));
-            else if (len[0] == 'z' || len[0] == 'j' || len[0] == 't' || len[0] == 'l') k = snprintf(piece, sizeof piece, spec, va_arg(ap, unsigned long long));
+            else if (len[0] == 'z') k = snprintf(piece, sizeof piece, spec, va_arg(ap, size_t));
+            else if (len[0] == 'j') k = snprintf(piece, sizeof piece, spec, va_arg(ap, uintmax_t));
+            else if (len[0] == 't') k = snprintf(piece, sizeof piece, spec, va_arg(ap, size_t));
+            else if (len[0] == 'l') k = snprintf(piece, sizeof piece, spec, va_arg(ap, unsigned long));
             else k = snprintf(piece, sizeof piece, spec, va_arg(ap, unsigned int));
             break;
         case 'f': case 'F': case 'e': case 'E': case 'g': case 'G': case 'a': case 'A':
@@ -744,20 +780,40 @@ int os_vsnprintf(char *out, size_t cap, const char *fmt, va_list ap){
         case 'p': k = snprintf(piece, sizeof piece, spec, va_arg(ap, void *)); break;
         case 's': {
             const char *str = va_arg(ap, const char *); int need = snprintf(NULL, 0, spec, str);
-            if (need >= (int)sizeof piece) { char *big = malloc((size_t)need + 1); snprintf(big, (size_t)need + 1, spec, str);
-                for (int i = 0; i < need; i++) { if (n + 1 < cap) out[n] = big[i]; n++; } free(big); continue; }
+            if (need >= (int)sizeof piece) { char *big = malloc((size_t)need + 1); if (big) { snprintf(big, (size_t)need + 1, spec, str);
+                for (int i = 0; i < need; i++) { if (n + 1 < cap) out[n] = big[i]; n++; } free(big); } continue; }
             k = snprintf(piece, sizeof piece, spec, str); break; }
         case 'n': *va_arg(ap, int *) = (int)n; continue;
-        default: k = (int)(p - start); memcpy(piece, start, (size_t)k); piece[k] = 0; break;
+        default: {
+            size_t raw = (size_t)(p - start);
+            if (raw >= sizeof piece) raw = sizeof piece - 1;
+            k = (int)raw; memcpy(piece, start, raw); piece[k] = 0; break;
+        }
         }
         if (k < 0) k = 0;
+        if (k >= (int)sizeof piece) { k = (int)sizeof piece - 1; piece[k] = 0; }
         if (grouped && strchr("diufFgG", c)) {
-            int t = 0; while (piece[t] == ' ') t++;
-            memmove(piece, piece + t, (size_t)(k - t + 1)); k -= t;
-            k = group(piece, (int)sizeof piece, k);
-            if (width > k) { int pad = width - k; if (left) { memset(piece + k, ' ', (size_t)pad); piece[width] = 0; } else { memmove(piece + pad, piece, (size_t)k + 1); memset(piece, ' ', (size_t)pad); } k = width; }
+            int t = 0; while (t < k && buf[t] == ' ') t++;
+            memmove(buf, buf + t, (size_t)(k - t + 1)); k -= t;
+            int need_cap = k + k / 3 + 2;
+            if (width > need_cap - 1) need_cap = width + 1;
+            if ((size_t)need_cap > pcap) {
+                heap = malloc((size_t)need_cap);
+                if (heap) { memcpy(heap, buf, (size_t)k + 1); buf = heap; pcap = (size_t)need_cap; }
+            }
+            k = group(buf, (int)pcap, k);
+            if (width > k) {
+                int target_w = width < (int)pcap ? width : (int)pcap - 1;
+                if (target_w > k) {
+                    int pad = target_w - k;
+                    if (left) { memset(buf + k, ' ', (size_t)pad); buf[target_w] = 0; }
+                    else { memmove(buf + pad, buf, (size_t)k + 1); memset(buf, ' ', (size_t)pad); }
+                    k = target_w;
+                }
+            }
         }
-        for (int i = 0; i < k; i++) { if (n + 1 < cap) out[n] = piece[i]; n++; }
+        for (int i = 0; i < k; i++) { if (n + 1 < cap) out[n] = buf[i]; n++; }
+        free(heap);
     }
     if (cap) out[n < cap ? n : cap - 1] = 0;
     return (int)n;
@@ -774,11 +830,26 @@ int os_fprintf(FILE *f, const char *fmt, ...){ va_list ap; va_start(ap, fmt); in
 int os_printf(const char *fmt, ...){ va_list ap; va_start(ap, fmt); int n = os_vfprintf(stdout, fmt, ap); va_end(ap); return n; }
 
 int clock_gettime(int clock, struct timespec *ts){
-    (void)clock;
-    uint64_t ns = os_monotonic_ns();
-    ts->tv_sec = (time_t)(ns / 1000000000ull);
-    ts->tv_nsec = (long)(ns % 1000000000ull);
-    return 0;
+    if (!ts) { errno = EINVAL; return -1; }
+    if (clock == CLOCK_REALTIME) {
+        FILETIME ft;
+        GetSystemTimePreciseAsFileTime(&ft);
+        uint64_t ticks = ((uint64_t)ft.dwHighDateTime << 32) | (uint64_t)ft.dwLowDateTime;
+        const uint64_t unix_epoch = UINT64_C(116444736000000000);
+        if (ticks < unix_epoch) { ts->tv_sec = 0; ts->tv_nsec = 0; return 0; }
+        uint64_t rel = ticks - unix_epoch;
+        ts->tv_sec = (time_t)(rel / UINT64_C(10000000));
+        ts->tv_nsec = (long)((rel % UINT64_C(10000000)) * 100u);
+        return 0;
+    }
+    if (clock == CLOCK_MONOTONIC) {
+        uint64_t ns = os_monotonic_ns();
+        ts->tv_sec = (time_t)(ns / 1000000000ull);
+        ts->tv_nsec = (long)(ns % 1000000000ull);
+        return 0;
+    }
+    errno = EINVAL;
+    return -1;
 }
 #endif
 

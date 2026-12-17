@@ -161,6 +161,15 @@ int main(int argc, char **argv){
     snprintf(gbuf, sizeof gbuf, "%'d", 1234567);
     CHECK(!strcmp(gbuf, "1,234,567"), "grouped printf: %s", gbuf);
 
+    /* Win64 LLP64 %ld/%lu varargs alignment + large grouped width safety + CLOCK_REALTIME */
+    snprintf(gbuf, sizeof gbuf, "%ld:%lu:%s", (long)-42, (unsigned long)99, "ok");
+    CHECK(!strcmp(gbuf, "-42:99:ok"), "ld/lu varargs alignment: %s", gbuf);
+    char wide[600];
+    int wn = snprintf(wide, sizeof wide, "%'560d", 12345);
+    CHECK(wn == 560 && !strcmp(wide + 554, "12,345"), "wide grouped printf safe: len=%d", wn);
+    struct timespec rts = { 0, 0 };
+    CHECK(clock_gettime(CLOCK_REALTIME, &rts) == 0 && rts.tv_sec > 1700000000, "CLOCK_REALTIME: %lld", (long long)rts.tv_sec);
+
     CHECK(os_fnmatch("a*c?", "abbbcZ") == 0 && os_fnmatch("a*c?", "ab") != 0, "os_fnmatch");
     DONE("os");
 }

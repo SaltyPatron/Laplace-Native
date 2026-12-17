@@ -174,5 +174,21 @@ int main(void){
     printf("linalg: hash %016llx (golden %016llx)\n", (unsigned long long)h1, (unsigned long long)GOLDEN);
     CHECK(h1 == h2, "linalg repeatable (%016llx vs %016llx)", (unsigned long long)h1, (unsigned long long)h2);
     CHECK(h1 == GOLDEN, "linalg golden cross-ISA/OS hash (%016llx vs expected %016llx)", (unsigned long long)h1, (unsigned long long)GOLDEN);
+
+    /* Incremental orthonormal QR basis helpers */
+    {
+        double Q[3 * 4] = {0}, r[4] = {0}, nov = 0.0;
+        size_t k = 0;
+        const double v0[4] = { 1.0, 1.0, 0.0, 0.0 };
+        const double v1[4] = { 2.0, 2.0, 0.0, 0.0 }; /* linearly dependent on v0 */
+        const double v2[4] = { 1.0, 0.0, 1.0, 0.0 };
+        CHECK(lp_qr_basis_append(Q, &k, 3, 4, v0, 1e-12, &nov) == 1 && k == 1 && fabs(nov - sqrt(2.0)) < 1e-14, "qr append v0");
+        CHECK(lp_qr_basis_append(Q, &k, 3, 4, v1, 1e-12, &nov) == 0 && k == 1 && nov < 1e-14, "qr rejects dependent v1");
+        CHECK(lp_qr_basis_append(Q, &k, 3, 4, v2, 1e-12, &nov) == 1 && k == 2 && nov > 0.5, "qr appends independent v2");
+        double dot = 0.0;
+        for (int j = 0; j < 4; j++) dot += Q[0 * 4 + j] * Q[1 * 4 + j];
+        CHECK(fabs(dot) < 1e-14, "qr basis rows orthonormal (%g)", dot);
+        CHECK(lp_qr_basis_residual(Q, k, 4, v2, r, &nov) == 0 && nov < 1e-14, "qr residual of span member is 0");
+    }
     DONE("linalg");
 }

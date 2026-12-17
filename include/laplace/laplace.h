@@ -204,6 +204,8 @@ LP_API size_t lp_utf8_put(uint32_t cp, uint8_t out[4]);
  * advancing at or beyond the end of the span, on malformed sequences or
  * on values outside the codespace. */
 LP_API bool lp_utf8_next(const uint8_t *s, size_t n, size_t *i, uint32_t *cp);
+/* Largest prefix byte length <= max_bytes (and <= len) ending on a valid UTF-8 codepoint boundary. */
+LP_API size_t lp_utf8_truncate(const char *s, size_t len, size_t max_bytes);
 
 /* ---------------------------------------------------------------- fixed-point coordinates */
 typedef struct { int64_t m[4]; } lp_coord;   /* value = m / 2^53 on each axis */
@@ -307,6 +309,10 @@ LP_API size_t lp_path_expand(lp_path, lp_id *out, size_t cap);
 /* Single-pass RLE expansion of both constituent IDs and per-vertex said roles (either output may be NULL).
  * Returns total expanded count, or 0 with errno=EOVERFLOW on length overflow. */
 LP_API size_t lp_path_expand_saids(lp_path, lp_id *ids, uint32_t *saids, size_t cap);
+/* First and last constituent IDs of a non-empty path (either pointer may be NULL). Returns false if empty. */
+LP_API bool   lp_path_endpoints(lp_path, lp_id *first, lp_id *last);
+/* True when any vertex carries a said role whose bit (1u << said) is set in said_bitmask. */
+LP_API bool   lp_path_has_role_mask(lp_path, uint32_t said_bitmask);
 /* Its vertices as stored: ID, run, what each is said to be, and its spare bits' value. Returns the vertex count; at most cap are written. */
 LP_API size_t lp_path_decode(lp_path, lp_vertex *out, size_t cap);
 /* Merge optional said annotations over the same ordered constituent sequence.
@@ -330,6 +336,14 @@ LP_API uint32_t lp_path_said(lp_path, size_t i);
 LP_API size_t lp_path_follows(lp_path, const lp_id *phrase, size_t np, lp_id *out, size_t cap);
 /* Every place the phrase occurs as a run inside it, the ID of the constituent before it: lp_precedes on a path. */
 LP_API size_t lp_path_precedes(lp_path, const lp_id *phrase, size_t np, lp_id *out, size_t cap);
+/* Separator-aware continuations and antecedents over a path: skips vertices matching skip(skip_ctx, &id)
+ * (when skip != NULL) before taking the neighbor, and reports via *reaches_end / *reaches_start whether any
+ * occurrence ended at the boundary of the path. */
+typedef bool (*lp_id_skip_fn)(void *context, const lp_id *id);
+LP_API size_t lp_path_follows_ex(lp_path, const lp_id *phrase, size_t np, lp_id_skip_fn skip, void *skip_ctx,
+                                 lp_id *out, size_t cap, bool *reaches_end);
+LP_API size_t lp_path_precedes_ex(lp_path, const lp_id *phrase, size_t np, lp_id_skip_fn skip, void *skip_ctx,
+                                  lp_id *out, size_t cap, bool *reaches_start);
 
 /* The same, from EWKB as the database sends it. */
 LP_API size_t lp_path_ids(const uint8_t *ewkb, size_t len, lp_id *out, size_t cap);
@@ -346,6 +360,16 @@ LP_API size_t lp_ids_unique(lp_id *ids, size_t n);
 LP_API int  lp_tuple_other(const lp_id *part, size_t n, const lp_id *at);
 /* Whether any of ids stands between the first part and the last. */
 LP_API bool lp_tuple_middle_any(const lp_id *part, size_t n, const lp_id *ids, size_t nids);
+/* Canonical RLE-aware claim decoder (subject, optional relation at logical index 1, object at logical end).
+ * Returns false when the expanded path has fewer than 2 constituents. For arity 2, has_relation is false. */
+typedef struct {
+    lp_id    subj;
+    lp_id    rel;
+    lp_id    obj;
+    uint32_t arity;
+    bool     has_relation;
+} lp_claim_parts;
+LP_API bool lp_claim_decode(lp_path p, lp_claim_parts *out);
 
 /* ---------------------------------------------------------------- maps keyed by ID
  * One open-addressing table for every set or map of IDs: an ID is a BLAKE3 hash, so its own bits are the hash (bytes 8
@@ -435,6 +459,19 @@ LP_API double lp_frechet4_outliers(const double *a, size_t na, const double *b, 
 LP_API double lp_dtw4(const double *a, size_t na, const double *b, size_t nb, size_t *steps);   /* steps: the walk's length */
 LP_API size_t lp_edr4(const double *a, size_t na, const double *b, size_t nb, double eps);
 LP_API double lp_hausdorff4(const double *a, size_t na, const double *b, size_t nb);
+/* Unified 4D trajectory distance dispatcher across all canonical shape measures.
+ * param: k for FRECHET_OUTLIERS, eps for EDR, unused otherwise.
+ * match_start / match_end: matched window for FRECHET_SUB (or [0, steps] for DTW); either may be NULL. */
+typedef enum {
+    LP_CURVE_FRECHET          = 0,
+    LP_CURVE_FRECHET_SUB      = 1,
+    LP_CURVE_FRECHET_OUTLIERS = 2,
+    LP_CURVE_DTW              = 3,
+    LP_CURVE_EDR              = 4,
+    LP_CURVE_HAUSDORFF        = 5
+} lp_curve_mode;
+LP_API double lp_curve_distance4(lp_curve_mode mode, double param, const double *a, size_t na,
+                                 const double *b, size_t nb, size_t *match_start, size_t *match_end);
 /* Exact centroid of points whose coordinates are fixed-point values m / 2^53; false if any is not. */
 LP_API bool lp_centroid4_exact(const double *points, size_t n, double out[4]);
 
@@ -560,6 +597,9 @@ LP_API int64_t lp_tier0_codepoint(const lp_tier0_record *t0, const lp_id *id);
 /* The fingerprint of a tier 0: BLAKE3-256 of the table. Two installs with one fingerprint give the same coordinates
  * to the same content. */
 LP_API void lp_tier0_fingerprint(const lp_tier0_record *t0, uint8_t out[32]);
+/* Extract the ordered 4D S^3 scalar trajectory (4 doubles per codepoint) of a UTF-8 string directly from Tier-0.
+ * Writes up to cap 4D points into out (may be NULL to count); returns total codepoints, or 0 on invalid UTF-8. */
+LP_API size_t lp_text_scalar_curve(const lp_tier0_record *t0, const uint8_t *utf8, size_t len, double *out, size_t cap);
 
 /* ---------------------------------------------------------------- realization: an entity back to its text
  * One walk for every reader that turns a Merkle DAG back into bytes: the engine's reader, the extension's text and
@@ -600,10 +640,15 @@ LP_API void         lp_realizer_forget(lp_realizer *);                       /* 
 /* pending: the pending nodes met (each once per run it stands in); stopped: the sink stopped the walk; cycle: the
  * node met again on its own active path, on ELOOP. */
 typedef struct { size_t pending; bool stopped; lp_id cycle; } lp_realize_result;
+#define LP_SAID_SKIP_DEFAULT ((1u << LP_SAID_CLAIM) | (1u << LP_SAID_VOICE))
 /* Walk root in mode, writing to sink. False with errno ELOOP on a cycle or EINVAL on bad arguments; what was written
  * before stays written. */
 LP_API bool lp_realize(lp_realizer *, const lp_tier0_record *t0, const lp_id *root, uint32_t mode,
                        lp_realize_reader reader, lp_realize_sink sink, void *context, lp_realize_result *result);
+/* Same walk with an explicit bitmask of LP_SAID_* vertex roles excluded from text surfaces (bit 1u << said). */
+LP_API bool lp_realize_masked(lp_realizer *, const lp_tier0_record *t0, const lp_id *root, uint32_t mode,
+                              uint32_t said_skip_mask, lp_realize_reader reader, lp_realize_sink sink,
+                              void *context, lp_realize_result *result);
 
 /* ---------------------------------------------------------------- the flags that go with tier 0
  * One 256-bit record per codepoint: a bit for each binary property and a field for each enumerated property of the
@@ -626,6 +671,10 @@ LP_API uint32_t lp_flags_get(const lp_layout *, uint32_t cp, const lp_field *);
 LP_API int32_t lp_flags_value(const lp_layout *, const lp_field *, const char *value);
 /* The standard's rule for matching names (UAX #44, LM3): case, spaces, underscores and hyphens do not count. */
 LP_API bool lp_name_same(const char *a, size_t al, const char *b, size_t bl);
+/* True when cp is a Unicode separator, punctuation, or control character (uses mapped UCD flags when non-NULL). */
+LP_API bool lp_is_separator_cp(const lp_layout *flags, uint32_t cp);
+/* True when utf8[0..len) is valid non-empty UTF-8 containing at least one word-bearing (Letter/Number/Mark) codepoint. */
+LP_API bool lp_flags_is_word(const lp_layout *flags, const char *utf8, size_t len);
 
 /* ---------------------------------------------------------------- the highway: the types, as a perf-cache
  * What a curated resource says in its enumerations is a type, not content (Semantics: Claims). Each list of types is

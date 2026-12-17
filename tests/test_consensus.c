@@ -390,6 +390,11 @@ int main(void){
         CHECK(lp_fisher_shares_bp(weights, ids, 3, bp), "fisher shares_bp");
         CHECK(bp[0] + bp[1] + bp[2] == 10000 && bp[1] == 3334 && bp[0] == 3333 && bp[2] == 3333,
               "fisher 10000bp conserved with lowest-id tie-break: %d %d %d", bp[0], bp[1], bp[2]);
+
+        CHECK(lp_claim_verdict(1500.0, 350.0, 0) == LP_VERDICT_UNRATED, "verdict unrated");
+        CHECK(lp_claim_verdict(1750.0, 150.0, 2) == LP_VERDICT_CONFIRMED, "verdict confirmed");
+        CHECK(lp_claim_verdict(1505.0, 200.0, 2) == LP_VERDICT_CONTESTED, "verdict contested");
+        CHECK(lp_claim_verdict(1420.0, 220.0, 1) == LP_VERDICT_REFUTED, "verdict refuted");
     }
     DONE("consensus");
 }

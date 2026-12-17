@@ -157,6 +157,16 @@ LP_API bool lp_attest_series_scoped(const lp_rating *prior, const lp_witness_ser
 /* Exact integer-conserved Fisher information attribution in 10000 basis points, with deterministic tie-break. */
 LP_API bool lp_fisher_shares_bp(const double *weights, const lp_id *ids, size_t n, int32_t *shares_bp);
 
+/* Canonical epistemic standing verdict over Glicko-2 (rating, deviation, matches):
+ * one law for every reader of consensus instead of per-file magic thresholds. */
+typedef enum {
+    LP_VERDICT_UNRATED   = 0,
+    LP_VERDICT_CONFIRMED = 1,
+    LP_VERDICT_CONTESTED = 2,
+    LP_VERDICT_REFUTED   = 3
+} lp_verdict;
+LP_API lp_verdict lp_claim_verdict(double rating, double deviation, uint64_t matches);
+
 #ifdef __cplusplus
 }
 #endif

@@ -36,5 +36,20 @@ int main(void){
         CHECK(!strcmp(said(cjk_l, 0x72AC, "sc"), "Han") && !strcmp(said(cjk_l, 0x3A9, "sc"), "Greek"), "bmp flags branch preserves Han and Greek");
         CHECK(lp_flags_get(cjk_l, 0x1F600, lp_flags_field(cjk_l, "Emoji")) == 0, "bmp flags branch excludes supplementary emoji");
     }
+
+    /* Unicode separator & word predicates (with mapped UCD flags and NULL fallback) */
+    CHECK(lp_is_separator_cp(l, ' ') && lp_is_separator_cp(l, '.') && lp_is_separator_cp(l, 0x2014)
+          && lp_is_separator_cp(l, 0x3002) && lp_is_separator_cp(l, 0x3000) && lp_is_separator_cp(l, 0x00AB),
+          "Unicode separators recognized with flags");
+    CHECK(!lp_is_separator_cp(l, 'a') && !lp_is_separator_cp(l, '9') && !lp_is_separator_cp(l, 0x72AC) && !lp_is_separator_cp(l, 0x03C0),
+          "letters/digits/Han/Greek not separators");
+    CHECK(lp_flags_is_word(l, "dog", 3) && lp_flags_is_word(l, "255", 3) && lp_flags_is_word(l, "\xE7\x8A\xAC", 3)
+          && lp_flags_is_word(l, "caf\xC3\xA9", 5) && lp_flags_is_word(l, "\xCF\x80", 2), "words across scripts");
+    CHECK(!lp_flags_is_word(l, " ", 1) && !lp_flags_is_word(l, "\xE2\x80\x94", 3) && !lp_flags_is_word(l, "\xE3\x80\x82", 3)
+          && !lp_flags_is_word(l, "\xE3\x80\x80", 3) && !lp_flags_is_word(l, "\xC2\xAB", 2),
+          "non-ASCII punctuation/whitespace not misclassified as word");
+    CHECK(!lp_flags_is_word(NULL, "\xE2\x80\x94", 3) && !lp_flags_is_word(NULL, "\xE3\x80\x82", 3)
+          && lp_flags_is_word(NULL, "\xE7\x8A\xAC", 3) && lp_flags_is_word(NULL, "dog", 3),
+          "NULL-flags fallback agrees on common scripts/punctuation");
     DONE("flags");
 }

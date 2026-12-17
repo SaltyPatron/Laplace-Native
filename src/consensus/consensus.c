@@ -465,3 +465,14 @@ bool lp_fisher_shares_bp(const double *weights, const lp_id *ids, size_t n, int3
     lp_free(rem);
     return true;
 }
+
+lp_verdict lp_claim_verdict(double rating, double deviation, uint64_t matches){
+    if (!isfinite(rating) || !isfinite(deviation) || deviation <= 0.0 || matches == 0)
+        return LP_VERDICT_UNRATED;
+    if (rating < LP_GLICKO_RATING - 20.0)
+        return LP_VERDICT_REFUTED;
+    lp_rating r = { rating, deviation, LP_GLICKO_VOLATILITY };
+    if (rating >= LP_GLICKO_RATING + 20.0 && lp_confidence(&r, 1.0) >= 0.5)
+        return LP_VERDICT_CONFIRMED;
+    return LP_VERDICT_CONTESTED;
+}

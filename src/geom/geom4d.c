@@ -5,6 +5,7 @@
  * scalar and SIMD kernels give the same bits. The SIMD kernel puts one vertex pair in each lane rather than one axis
  * in each lane, which keeps that order. */
 #include "laplace/laplace.h"
+#include "laplace/tier0.h"
 #include "internal.h"
 #include <math.h>
 #include <stdlib.h>
@@ -208,4 +209,50 @@ bool lp_centroid4_exact(const double *p, size_t n, double out[4]){
     for (size_t i = 0; i < n; i++) { if (!lp_coord_of_xyzm(p + 4 * i, &c)) return false; lp_coord_add(&a, c.m); }
     lp_coord_mean(&a, &c); lp_coord_xyzm(&c, out);
     return true;
+}
+
+double lp_curve_distance4(lp_curve_mode mode, double param, const double *a, size_t na,
+                          const double *b, size_t nb, size_t *match_start, size_t *match_end){
+    if (match_start) *match_start = 0;
+    if (match_end) *match_end = 0;
+    if (!a || !b || !na || !nb) return INFINITY;
+    switch (mode) {
+    case LP_CURVE_FRECHET:
+        return lp_frechet4(a, na, b, nb);
+    case LP_CURVE_FRECHET_SUB:
+        return lp_frechet4_sub(a, na, b, nb, match_start, match_end);
+    case LP_CURVE_FRECHET_OUTLIERS: {
+        unsigned k = (isfinite(param) && param > 0.0) ? (param > 1024.0 ? 1024u : (unsigned)param) : 0u;
+        return lp_frechet4_outliers(a, na, b, nb, k);
+    }
+    case LP_CURVE_DTW: {
+        size_t steps = 0;
+        double d = lp_dtw4(a, na, b, nb, &steps);
+        if (match_end) *match_end = steps;
+        return d;
+    }
+    case LP_CURVE_EDR:
+        return (double)lp_edr4(a, na, b, nb, isfinite(param) && param >= 0.0 ? param : 0.0);
+    case LP_CURVE_HAUSDORFF:
+        return lp_hausdorff4(a, na, b, nb);
+    default:
+        return NAN;
+    }
+}
+
+size_t lp_text_scalar_curve(const lp_tier0_record *t0, const uint8_t *utf8, size_t len, double *out, size_t cap){
+    if (!t0 || !utf8 || !len) return 0;
+    size_t i = 0, count = 0;
+    uint32_t cp = 0;
+    while (i < len) {
+        if (!lp_utf8_next(utf8, len, &i, &cp)) return 0;
+        const lp_tier0_record *rec = lp_tier0_at(t0, cp);
+        if (!rec) return 0;
+        if (out && count < cap) {
+            lp_coord c; memcpy(c.m, rec->m, sizeof c.m);
+            lp_coord_xyzm(&c, out + 4 * count);
+        }
+        count++;
+    }
+    return count;
 }

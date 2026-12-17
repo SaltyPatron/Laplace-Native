@@ -68,6 +68,18 @@ int main(void){
     CHECK(!strcmp(run(r, t0, &w, &T, LP_REALIZE_TEXT, &res), "ababab\xC3\xA9"), "a run of a composition, UTF-8: %s", w.out);
     CHECK(!strcmp(run(r, t0, &w, &cp['z'], LP_REALIZE_TEXT, &res), "z"), "a codepoint is itself");
     CHECK(!strcmp(run(r, t0, &w, &R, LP_REALIZE_TEXT, &res), "hello"), "a record reads as its thing, claims and voices left out: %s", w.out);
+    {
+        lp_realize_child file_node[] = {{H,1,0},{W,1,LP_SAID_METADATA},{C,1,LP_SAID_CLAIM}};
+        Node fnodes[] = {
+            {H, hello, 4, 0, LP_REALIZE_KNOWN}, {W, word, 2, 0, LP_REALIZE_KNOWN},
+            {C, claim, 3, LP_REALIZE_TUPLE, LP_REALIZE_KNOWN}, {named(42), file_node, 3, 0, LP_REALIZE_KNOWN}
+        };
+        World fw = { fnodes, 4, {0}, 0, 0, 0 };
+        lp_id fid = named(42);
+        CHECK(lp_realize_masked(r, t0, &fid, LP_REALIZE_TEXT, LP_SAID_SKIP_DEFAULT | (1u << LP_SAID_METADATA),
+                                reader, sink, &fw, &res) && !strcmp(fw.out, "hello"),
+              "lp_realize_masked skips LP_SAID_METADATA: %s", fw.out);
+    }
     CHECK(!strcmp(run(r, t0, &w, &C, LP_REALIZE_TEXT, &res), "abhelloababab\xC3\xA9"), "exact text of a tuple is its parts: %s", w.out);
     lp_id nothing = named(99);
     CHECK(!strcmp(run(r, t0, &w, &nothing, LP_REALIZE_TEXT, &res), "") && !res.pending, "absent writes nothing");

@@ -28,3 +28,8 @@ chess_termination	Chess game termination class
 chess_speed	Chess time control speed class
 chess_strength	Chess player strength band
 chess_game	Chess trajectory and game form flags
+math_class	Unicode TR25 mathematical character class
+math_kind	Mathematical and algorithmic declaration kind
+math_proof	Mathematical proof and verification form flags
+math_form	Mathematical structural expression form flags
+math_domain	Mathematical and algorithmic domain flags

@@ -30,6 +30,18 @@ LP_API int lp_procrustes(const double *A, const double *B, size_t n, size_t d, d
  * span what rows 0..i of V spanned. */
 LP_API int lp_gram_schmidt(double *V, size_t m, size_t d);
 
+/* Deterministic 2-pass Modified Gram-Schmidt residual of v (d) orthogonal to an existing orthonormal row basis
+ * Q (k x d, row-major). Writes r_out (d, optional) and Euclidean residual norm *norm_out (optional).
+ * Returns 0 on success, -1 on null/non-finite input, -2 on invalid dimensions. */
+LP_API int lp_qr_basis_residual(const double *Q, size_t k, size_t d, const double *v,
+                                double *r_out, double *norm_out);
+
+/* Append normalized orthogonal residual of v (d) to orthonormal row basis Q (capacity max_k x d, current count *k)
+ * when ||r||_2 > tol and *k < max_k. Writes ||r||_2 to *novelty_out (optional).
+ * Returns 1 if appended, 0 if linearly dependent (<= tol) or full, negative on error. */
+LP_API int lp_qr_basis_append(double *Q, size_t *k, size_t max_k, size_t d, const double *v,
+                              double tol, double *novelty_out);
+
 #ifdef __cplusplus
 }
 #endif

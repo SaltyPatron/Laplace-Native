@@ -117,43 +117,54 @@ void lp_hilbert4_decode(uint64_t h, uint32_t g[4]){
  * could not fit the work bound. Either way the ranges are sorted, merged where adjacent, and the narrowest gaps
  * closed until there are at most cap. */
 typedef struct { uint64_t prefix; } cell;
+typedef int (*cell_classify_fn)(uint64_t p, int L, const void *ctx);
+typedef struct { const uint32_t *lo, *hi; } box_ctx;
+typedef struct { const double *cx; double r2_hi, r2_lo; } ball_ctx;
+
 static int range_cmp(const void *a, const void *b){
     const lp_hrange *x = a, *y = b;
     return x->lo < y->lo ? -1 : x->lo > y->lo;
 }
 /* Where the cell with prefix p at level L (1..16) lies against the box: 0 outside, 1 inside, 2 crossing a face. */
-static int cell_vs_box(uint64_t p, int L, const uint32_t lo[4], const uint32_t hi[4]){
+static int cell_vs_box(uint64_t p, int L, const void *vctx){
+    const box_ctx *ctx = (const box_ctx *)vctx;
     int shift = 4 * (16 - L); uint32_t side = 1u << (16 - L);
     uint32_t g[4]; lp_hilbert4_decode(p << shift, g);
     int inside = 1;
     for (int d = 0; d < 4; d++) {
         uint32_t o = g[d] & ~(side - 1), e = o + side - 1;
-        if (e < lo[d] || o > hi[d]) return 0;
-        if (o < lo[d] || e > hi[d]) inside = 0;
+        if (e < ctx->lo[d] || o > ctx->hi[d]) return 0;
+        if (o < ctx->lo[d] || e > ctx->hi[d]) inside = 0;
     }
     return inside ? 1 : 2;
 }
-/* The exact cover, depth first: the number of cells, written to out when out is not NULL; 0 when the walk would
- * visit more than room cells (inside or crossing), which a box with any cell never otherwise gives. */
-static size_t exact_cover(const uint32_t lo[4], const uint32_t hi[4], lp_hrange *out, size_t room){
+/* Shared 16-ary Hilbert cover tree (DFS exact cover within room work, and BFS level cover fallback). */
+static size_t hilbert4_exact_cover(cell_classify_fn classify, const void *ctx, lp_hrange *out, size_t room,
+                                   bool coalesce_adj, bool *overflow){
     uint64_t stack[16 * 16]; int lvl[16 * 16]; size_t sp = 0, n = 0, work = 0;
-    for (uint64_t k = 0; k < 16; k++) { stack[sp] = k; lvl[sp] = 1; sp++; }
+    if (overflow) *overflow = false;
+    for (int k = 15; k >= 0; k--) { stack[sp] = (uint64_t)k; lvl[sp] = 1; sp++; }
     while (sp) {
         uint64_t p = stack[--sp]; int L = lvl[sp];
-        int r = cell_vs_box(p, L, lo, hi);
+        int r = classify(p, L, ctx);
         if (r == 0) continue;
-        if (++work > room) return 0;
-        if (r == 1) {
-            if (out) { int shift = 4 * (16 - L); out[n].lo = p << shift; out[n].hi = out[n].lo | ((1ull << shift) - 1); }
-            n++; continue;
+        if (++work > room) { if (overflow) *overflow = true; return 0; }
+        if (r == 1 || L == 16) {
+            if (out) {
+                int shift = 4 * (16 - L);
+                uint64_t lo = p << shift, hi = lo | ((UINT64_C(1) << shift) - 1u);
+                if (coalesce_adj && n && lo == out[n - 1].hi + 1u) out[n - 1].hi = hi;
+                else { out[n].lo = lo; out[n].hi = hi; n++; }
+            } else {
+                n++;
+            }
+            continue;
         }
-        for (uint64_t k = 0; k < 16; k++) { stack[sp] = (p << 4) | k; lvl[sp] = L + 1; sp++; }   /* L < 16: a single cell is never crossing */
+        for (int k = 15; k >= 0; k--) { stack[sp] = (p << 4) | (uint64_t)k; lvl[sp] = L + 1; sp++; }
     }
     return n;
 }
-/* The cover a level at a time, for a box whose exact cover is beyond the work bound: at most room ranges, crossing
- * cells of the last level that fit taken whole. 0 without memory. */
-static size_t level_cover(const uint32_t lo[4], const uint32_t hi[4], lp_hrange *full, size_t room){
+static size_t hilbert4_level_cover(cell_classify_fn classify, const void *ctx, lp_hrange *full, size_t room){
     cell *cross = malloc(sizeof *cross * room), *next = malloc(sizeof *next * room);
     if (!cross || !next) { free(cross); free(next); return 0; }
     size_t n = 0, ncross = 1; cross[0].prefix = 0;
@@ -164,17 +175,17 @@ static size_t level_cover(const uint32_t lo[4], const uint32_t hi[4], lp_hrange 
         for (size_t c = 0; c < ncross; c++)
             for (uint64_t k = 0; k < 16; k++) {
                 uint64_t p = (cross[c].prefix << 4) | k;
-                int r = cell_vs_box(p, level + 1, lo, hi);
+                int r = classify(p, level + 1, ctx);
                 if (r == 0) continue;
-                if (r == 1) { int shift = 4 * (15 - level); full[n].lo = p << shift; full[n].hi = full[n].lo | ((1ull << shift) - 1); n++; }
+                if (r == 1) { int shift = 4 * (15 - level); full[n].lo = p << shift; full[n].hi = full[n].lo | ((UINT64_C(1) << shift) - 1u); n++; }
                 else next[nn++].prefix = p;
             }
         cell *t = cross; cross = next; next = t; ncross = nn;
     }
     int shift = 4 * (16 - level);                                        /* the cells still crossing, taken whole */
-    for (size_t c = 0; c < ncross; c++) {
+    for (size_t c = 0; c < ncross && n < room; c++) {
         uint64_t first = shift == 64 ? 0 : cross[c].prefix << shift;
-        full[n].lo = first; full[n].hi = shift == 64 ? UINT64_MAX : first | ((1ull << shift) - 1); n++;
+        full[n].lo = first; full[n].hi = shift == 64 ? UINT64_MAX : first | ((UINT64_C(1) << shift) - 1u); n++;
     }
     free(cross); free(next);
     return n;
@@ -211,11 +222,12 @@ size_t lp_hilbert4_ranges(const uint32_t lo[4], const uint32_t hi[4], lp_hrange 
     for (int d = 0; d < 4; d++) if (lo[d] > hi[d] || lo[d] > 65535u) return 0;
     if (cap == 0) return 0;
     uint32_t h4[4]; for (int d = 0; d < 4; d++) h4[d] = hi[d] > 65535u ? 65535u : hi[d];
-    size_t room = LP_HRANGE_WORK, n = exact_cover(lo, h4, NULL, room);
+    box_ctx bctx = { lo, h4 };
+    size_t room = LP_HRANGE_WORK, n = hilbert4_exact_cover(cell_vs_box, &bctx, NULL, room, false, NULL);
     lp_hrange *full = malloc(sizeof *full * (n ? n : room));
     if (full) {
-        if (n) exact_cover(lo, h4, full, room);
-        else n = level_cover(lo, h4, full, room);
+        if (n) hilbert4_exact_cover(cell_vs_box, &bctx, full, room, false, NULL);
+        else n = hilbert4_level_cover(cell_vs_box, &bctx, full, room);
     }
     if (!full || !n) { free(full); out[0].lo = 0; out[0].hi = UINT64_MAX; return 1; }   /* no memory: the whole space, which covers */
     size_t m = merge_to_cap(full, n, cap);
@@ -260,7 +272,9 @@ static int cell_vs_b4(uint64_t p, int L){
 }
 
 /* 0 = outside B^4_1 or outside query ball; 1 = wholly inside B^4_1 and query ball; 2 = crossing boundary. */
-static int cell_vs_ball_glome(uint64_t p, int L, const double cx[4], double r2_hi, double r2_lo){
+static int cell_vs_ball_glome(uint64_t p, int L, const void *vctx){
+    const ball_ctx *ctx = (const ball_ctx *)vctx;
+    const double *cx = ctx->cx;
     double x_lo[4], x_hi[4];
     uint64_t min2 = 0, max2 = 0;
     cell_bounds_b4(p, L, x_lo, x_hi, &min2, &max2);
@@ -274,70 +288,9 @@ static int cell_vs_ball_glome(uint64_t p, int L, const double cx[4], double r2_h
         min_d2 += gd * gd;
         max_d2 += fd * fd;
     }
-    if (min_d2 > r2_hi) return 0;
-    if (max2 <= LP_B4_UNIT_R2 && max_d2 <= r2_lo) return 1;
+    if (min_d2 > ctx->r2_hi) return 0;
+    if (max2 <= LP_B4_UNIT_R2 && max_d2 <= ctx->r2_lo) return 1;
     return 2;
-}
-
-static size_t exact_cover_ball(const double cx[4], double r2_hi, double r2_lo, lp_hrange *out, size_t room, bool *overflow){
-    uint64_t stack[16 * 16]; int lvl[16 * 16]; size_t sp = 0, n = 0, work = 0;
-    *overflow = false;
-    for (int k = 15; k >= 0; k--) { stack[sp] = (uint64_t)k; lvl[sp] = 1; sp++; }
-    while (sp) {
-        uint64_t p = stack[--sp]; int L = lvl[sp];
-        int r = cell_vs_ball_glome(p, L, cx, r2_hi, r2_lo);
-        if (r == 0) continue;
-        if (++work > room) { *overflow = true; return 0; }
-        if (r == 1 || L == 16) {
-            if (out) {
-                int shift = 4 * (16 - L);
-                uint64_t lo = p << shift, hi = lo | ((UINT64_C(1) << shift) - 1u);
-                if (n && lo == out[n - 1].hi + 1u) out[n - 1].hi = hi;
-                else { out[n].lo = lo; out[n].hi = hi; n++; }
-            } else {
-                n++;
-            }
-            continue;
-        }
-        for (int k = 15; k >= 0; k--) { stack[sp] = (p << 4) | (uint64_t)k; lvl[sp] = L + 1; sp++; }
-    }
-    return n;
-}
-
-static size_t level_cover_ball(const double cx[4], double r2_hi, double r2_lo, lp_hrange *full, size_t room){
-    cell *cross = malloc(sizeof *cross * room), *next = malloc(sizeof *next * room);
-    if (!cross || !next) { free(cross); free(next); return 0; }
-    size_t n = 0, ncross = 1; cross[0].prefix = 0;
-    int level = 0;
-    for (; level < 16 && ncross; level++) {
-        if (n + ncross * 16 > room) break;
-        size_t nn = 0;
-        for (size_t c = 0; c < ncross; c++) {
-            for (uint64_t k = 0; k < 16; k++) {
-                uint64_t p = (cross[c].prefix << 4) | k;
-                int r = cell_vs_ball_glome(p, level + 1, cx, r2_hi, r2_lo);
-                if (r == 0) continue;
-                if (r == 1) {
-                    int shift = 4 * (15 - level);
-                    full[n].lo = p << shift;
-                    full[n].hi = full[n].lo | ((UINT64_C(1) << shift) - 1u);
-                    n++;
-                } else {
-                    next[nn++].prefix = p;
-                }
-            }
-        }
-        cell *t = cross; cross = next; next = t; ncross = nn;
-    }
-    int shift = 4 * (16 - level);
-    for (size_t c = 0; c < ncross && n < room; c++) {
-        uint64_t first = shift == 64 ? 0 : cross[c].prefix << shift;
-        full[n].lo = first;
-        full[n].hi = shift == 64 ? UINT64_MAX : first | ((UINT64_C(1) << shift) - 1u);
-        n++;
-    }
-    free(cross); free(next);
-    return n;
 }
 
 static uint64_t b4_estimate_cell(uint64_t p, int L, int depth_left){
@@ -429,14 +382,15 @@ size_t lp_hilbert4_ball_ranges(const lp_coord *center, double radius, lp_hrange 
     double r2_hi = r_hi * r_hi;
     double r2_lo = r_lo * r_lo;
 
+    ball_ctx bctx = { cx, r2_hi, r2_lo };
     size_t room = LP_HRANGE_WORK;
     bool overflow = false;
-    size_t n = exact_cover_ball(cx, r2_hi, r2_lo, NULL, room, &overflow);
+    size_t n = hilbert4_exact_cover(cell_vs_ball_glome, &bctx, NULL, room, true, &overflow);
     if (!overflow && n == 0) return 0;
     lp_hrange *full = malloc(sizeof *full * (overflow ? room : n));
     if (full) {
-        if (!overflow) n = exact_cover_ball(cx, r2_hi, r2_lo, full, room, &overflow);
-        else n = level_cover_ball(cx, r2_hi, r2_lo, full, room);
+        if (!overflow) n = hilbert4_exact_cover(cell_vs_ball_glome, &bctx, full, room, true, &overflow);
+        else n = hilbert4_level_cover(cell_vs_ball_glome, &bctx, full, room);
     }
     if (!full || n == 0) { free(full); out[0].lo = 0; out[0].hi = UINT64_MAX; return 1; }
     size_t m = merge_ball_to_cap(full, n, cap);

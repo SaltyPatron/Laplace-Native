@@ -1,6 +1,7 @@
 /* Tensor data types, deterministic float/block-quant decoders, zero-copy Safetensors/GGUF readers,
  * and HF-to-GGML canonical tensor naming. */
 #include "laplace/tensor.h"
+#include "laplace/json.h"
 #include "internal.h"
 #include <errno.h>
 #include <math.h>
@@ -679,119 +680,17 @@ struct lp_safetensors {
     size_t count;
 };
 
-typedef struct { const char *p, *end; } StReader;
-
-static void st_ws(StReader *r){
-    while (r->p < r->end && (*r->p == ' ' || *r->p == '\t' || *r->p == '\n' || *r->p == '\r')) r->p++;
-}
-static bool st_ch(StReader *r, char c){
-    st_ws(r);
-    if (r->p < r->end && *r->p == c) { r->p++; return true; }
-    return false;
-}
-static bool st_peek(StReader *r, char c){
-    st_ws(r);
-    return r->p < r->end && *r->p == c;
-}
-static int hex_val(char c){
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return -1;
-}
-static bool st_str(StReader *r, lp_buf *out){
-    st_ws(r);
-    if (r->p >= r->end || *r->p != '"') return false;
-    r->p++;
-    out->n = 0;
-    while (r->p < r->end && *r->p != '"') {
-        unsigned char c = (unsigned char)*r->p++;
-        if (c == '\\') {
-            if (r->p >= r->end) return false;
-            char esc = *r->p++;
-            switch (esc) {
-            case '"': lp_buf_byte(out, '"'); break;
-            case '\\': lp_buf_byte(out, '\\'); break;
-            case '/': lp_buf_byte(out, '/'); break;
-            case 'b': lp_buf_byte(out, '\b'); break;
-            case 'f': lp_buf_byte(out, '\f'); break;
-            case 'n': lp_buf_byte(out, '\n'); break;
-            case 'r': lp_buf_byte(out, '\r'); break;
-            case 't': lp_buf_byte(out, '\t'); break;
-            case 'u': {
-                if (r->end - r->p < 4) return false;
-                uint32_t cp = 0;
-                for (int k = 0; k < 4; k++) {
-                    int h = hex_val(r->p[k]);
-                    if (h < 0) return false;
-                    cp = (cp << 4) | (uint32_t)h;
-                }
-                r->p += 4;
-                if (cp < 0x80u) {
-                    lp_buf_byte(out, (uint8_t)cp);
-                } else if (cp < 0x800u) {
-                    lp_buf_byte(out, (uint8_t)(0xC0u | (cp >> 6)));
-                    lp_buf_byte(out, (uint8_t)(0x80u | (cp & 0x3Fu)));
-                } else {
-                    lp_buf_byte(out, (uint8_t)(0xE0u | (cp >> 12)));
-                    lp_buf_byte(out, (uint8_t)(0x80u | ((cp >> 6) & 0x3Fu)));
-                    lp_buf_byte(out, (uint8_t)(0x80u | (cp & 0x3Fu)));
-                }
-                break;
-            }
-            default: return false;
-            }
-        } else {
-            lp_buf_byte(out, c);
-        }
-    }
-    if (r->p >= r->end) return false;
-    r->p++;
-    lp_buf_byte(out, 0);
-    out->n--;
-    return true;
-}
-static bool st_u64(StReader *r, uint64_t *out){
-    st_ws(r);
-    if (r->p >= r->end) return false;
-    if (*r->p == '+') r->p++;
-    if (r->p >= r->end || *r->p < '0' || *r->p > '9') return false;
-    uint64_t v = 0;
-    while (r->p < r->end && *r->p >= '0' && *r->p <= '9') {
-        uint64_t d = (uint64_t)(*r->p - '0');
-        if (v > (UINT64_MAX - d) / 10u) return false;
-        v = v * 10u + d;
-        r->p++;
-    }
-    if (r->p < r->end && (*r->p == '.' || *r->p == 'e' || *r->p == 'E')) return false;
-    *out = v;
-    return true;
-}
-static bool st_skip(StReader *r, lp_buf *scratch){
-    st_ws(r);
-    if (r->p >= r->end) return false;
-    if (*r->p == '"') return st_str(r, scratch);
-    if (*r->p == '{' || *r->p == '[') {
-        char open = *r->p, close = open == '{' ? '}' : ']';
-        int depth = 0;
-        while (r->p < r->end) {
-            if (*r->p == '"') { if (!st_str(r, scratch)) return false; continue; }
-            if (*r->p == open) depth++;
-            else if (*r->p == close && --depth == 0) { r->p++; return true; }
-            r->p++;
-        }
-        return false;
-    }
-    const char *start = r->p;
-    while (r->p < r->end && *r->p != ',' && *r->p != '}' && *r->p != ']'
-           && *r->p != ' ' && *r->p != '\n' && *r->p != '\r' && *r->p != '\t') r->p++;
-    return r->p > start;
-}
-
 static int st_tensor_cmp(const void *a, const void *b){
     const StTensor *x = a, *y = b;
     if (x->data_start != y->data_start) return x->data_start < y->data_start ? -1 : 1;
     return 0;
+}
+
+static bool st_json_u64(const lp_json *j, uint32_t node, uint64_t *out){
+    int64_t v = 0;
+    if (!lp_json_integer(j, node, &v) || v < 0) return false;
+    *out = (uint64_t)v;
+    return true;
 }
 
 lp_safetensors *lp_safetensors_open(const void *bytes, size_t len){
@@ -801,92 +700,81 @@ lp_safetensors *lp_safetensors_open(const void *bytes, size_t len){
     if (jlen == 0 || jlen > 256ull * 1024ull * 1024ull || (uint64_t)len < 8ull + jlen) {
         errno = EINVAL; return NULL;
     }
-    StReader r = { (const char *)raw + 8, (const char *)raw + 8 + (size_t)jlen };
-    if (!st_ch(&r, '{')) { errno = EINVAL; return NULL; }
+    lp_json *j = lp_json_parse((const char *)raw + 8, (size_t)jlen);
+    if (!j || lp_json_kind(j, LP_JSON_ROOT) != LP_JSON_OBJECT) {
+        lp_json_free(j);
+        errno = EINVAL;
+        return NULL;
+    }
 
     lp_safetensors *st = lp_zalloc(sizeof *st);
     st->data_offset = 8ull + jlen;
-    lp_buf key = {0}, val = {0};
+    lp_strmap *seen = lp_strmap_sized(0);
     size_t cap = 0;
-
-    if (!st_peek(&r, '}')) {
-        for (;;) {
-            if (!st_str(&r, &key) || !st_ch(&r, ':')) goto fail;
-            if (key.n == 12 && !strcmp((const char *)key.b, "__metadata__")) {
-                st_ws(&r);
-                const char *m0 = r.p;
-                if (!st_skip(&r, &val)) goto fail;
-                size_t mlen = (size_t)(r.p - m0);
-                lp_free(st->metadata_json);
-                st->metadata_json = lp_alloc(mlen + 1);
-                memcpy(st->metadata_json, m0, mlen);
-                st->metadata_json[mlen] = 0;
-                st->metadata_len = mlen;
-                st->has_metadata = true;
-            } else {
-                if (!st_ch(&r, '{')) goto fail;
-                StTensor t; memset(&t, 0, sizeof t);
-                t.dtype = LP_DTYPE_UNKNOWN;
-                t.name = lp_alloc(key.n + 1);
-                memcpy(t.name, key.b, key.n + 1);
-                t.name_len = key.n;
-                bool have_dt = false, have_sh = false, have_off = false;
-                if (!st_peek(&r, '}')) {
-                    for (;;) {
-                        if (!st_str(&r, &val) || !st_ch(&r, ':')) { lp_free(t.name); goto fail; }
-                        if (!strcmp((const char *)val.b, "dtype")) {
-                            if (!st_str(&r, &val)) { lp_free(t.name); goto fail; }
-                            t.dtype = lp_dtype_from_name((const char *)val.b);
-                            have_dt = true;
-                        } else if (!strcmp((const char *)val.b, "shape")) {
-                            if (!st_ch(&r, '[')) { lp_free(t.name); goto fail; }
-                            if (!st_peek(&r, ']')) {
-                                for (;;) {
-                                    uint64_t d;
-                                    if (!st_u64(&r, &d) || t.ndim >= LP_TENSOR_MAX_DIMS) { lp_free(t.name); goto fail; }
-                                    t.dims[t.ndim++] = d;
-                                    if (st_ch(&r, ',')) continue;
-                                    break;
-                                }
-                            }
-                            if (!st_ch(&r, ']')) { lp_free(t.name); goto fail; }
-                            have_sh = true;
-                        } else if (!strcmp((const char *)val.b, "data_offsets")) {
-                            if (!st_ch(&r, '[') || !st_u64(&r, &t.data_start) || !st_ch(&r, ',')
-                                || !st_u64(&r, &t.data_end) || !st_ch(&r, ']')) {
-                                lp_free(t.name); goto fail;
-                            }
-                            have_off = true;
-                        } else {
-                            if (!st_skip(&r, &val)) { lp_free(t.name); goto fail; }
-                        }
-                        if (st_ch(&r, ',')) continue;
-                        break;
-                    }
-                }
-                if (!st_ch(&r, '}') || !have_dt || !have_sh || !have_off || t.data_end < t.data_start ||
-                    st->data_offset > len || t.data_end > (uint64_t)(len - st->data_offset)) {
-                    lp_free(t.name); goto fail;
-                }
-                if (st->count == cap) lp_reserve((void **)&st->tensors, &cap, st->count + 1, sizeof *st->tensors);
-                st->tensors[st->count++] = t;
-            }
-            if (st_ch(&r, ',')) continue;
-            break;
+    uint32_t nmembers = lp_json_count(j, LP_JSON_ROOT);
+    for (uint32_t mi = 0; mi < nmembers; mi++) {
+        const char *k = lp_json_key(j, LP_JSON_ROOT, mi);
+        uint32_t vnode = lp_json_item(j, LP_JSON_ROOT, mi);
+        if (!k) goto fail;
+        size_t klen = strlen(k);
+        if (klen == 12 && !strcmp(k, "__metadata__")) {
+            size_t mlen = 0;
+            const char *mraw = lp_json_text(j, vnode, &mlen);
+            if (!mraw) goto fail;
+            lp_free(st->metadata_json);
+            st->metadata_json = lp_alloc(mlen + 1);
+            memcpy(st->metadata_json, mraw, mlen);
+            st->metadata_json[mlen] = 0;
+            st->metadata_len = mlen;
+            st->has_metadata = true;
+            continue;
         }
-    }
-    if (!st_ch(&r, '}')) goto fail;
-    st_ws(&r);
-    if (r.p != r.end) goto fail;
+        bool fresh = false;
+        lp_strmap_put(seen, k, klen, &fresh);
+        if (!fresh) goto fail;
+        if (lp_json_kind(j, vnode) != LP_JSON_OBJECT) goto fail;
 
-    lp_buf_free(&key);
-    lp_buf_free(&val);
+        StTensor t; memset(&t, 0, sizeof t);
+        t.dtype = LP_DTYPE_UNKNOWN;
+        t.name = lp_alloc(klen + 1);
+        memcpy(t.name, k, klen + 1);
+        t.name_len = klen;
+
+        uint32_t dt_node = lp_json_get(j, vnode, "dtype");
+        uint32_t sh_node = lp_json_get(j, vnode, "shape");
+        uint32_t off_node = lp_json_get(j, vnode, "data_offsets");
+        const char *dt_str = lp_json_string(j, dt_node, NULL);
+        if (!dt_str || lp_json_kind(j, sh_node) != LP_JSON_ARRAY || lp_json_kind(j, off_node) != LP_JSON_ARRAY) {
+            lp_free(t.name); goto fail;
+        }
+        t.dtype = lp_dtype_from_name(dt_str);
+
+        uint32_t ndim = lp_json_count(j, sh_node);
+        if (ndim > LP_TENSOR_MAX_DIMS) { lp_free(t.name); goto fail; }
+        for (uint32_t di = 0; di < ndim; di++) {
+            if (!st_json_u64(j, lp_json_item(j, sh_node, di), &t.dims[di])) { lp_free(t.name); goto fail; }
+        }
+        t.ndim = ndim;
+
+        if (lp_json_count(j, off_node) != 2u ||
+            !st_json_u64(j, lp_json_item(j, off_node, 0), &t.data_start) ||
+            !st_json_u64(j, lp_json_item(j, off_node, 1), &t.data_end) ||
+            t.data_end < t.data_start || st->data_offset > len ||
+            t.data_end > (uint64_t)(len - st->data_offset)) {
+            lp_free(t.name); goto fail;
+        }
+        if (st->count == cap) lp_reserve((void **)&st->tensors, &cap, st->count + 1, sizeof *st->tensors);
+        st->tensors[st->count++] = t;
+    }
+
+    lp_strmap_free(seen);
+    lp_json_free(j);
     if (st->count > 1) lp_sort(st->tensors, st->count, sizeof *st->tensors, st_tensor_cmp);
     return st;
 
 fail:
-    lp_buf_free(&key);
-    lp_buf_free(&val);
+    lp_strmap_free(seen);
+    lp_json_free(j);
     lp_safetensors_close(st);
     errno = EINVAL;
     return NULL;

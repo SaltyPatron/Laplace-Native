@@ -38,6 +38,20 @@ size_t lp_path_expand_saids(lp_path p, lp_id *ids, uint32_t *saids, size_t cap){
 size_t lp_path_expand(lp_path p, lp_id *out, size_t cap){
     return lp_path_expand_saids(p, out, NULL, out ? cap : 0);
 }
+bool lp_path_endpoints(lp_path p, lp_id *first, lp_id *last){
+    if (!p.n || !p.v) return false;
+    if (first) *first = lp_path_id(p, 0);
+    if (last) *last = lp_path_id(p, p.n - 1);
+    return true;
+}
+bool lp_path_has_role_mask(lp_path p, uint32_t said_bitmask){
+    if (!said_bitmask || !p.v) return false;
+    for (size_t i = 0; i < p.n; i++) {
+        uint32_t s = lp_path_said(p, i);
+        if (s < 32u && (said_bitmask & (1u << s))) return true;
+    }
+    return false;
+}
 size_t lp_path_decode(lp_path p, lp_vertex *out, size_t cap){
     for (size_t i = 0; i < p.n && i < cap; i++) {
         double xyz[3], m = m_of(p, i); memcpy(xyz, p.v + i * LP_VERTEX_BYTES, 24);
@@ -91,7 +105,10 @@ bool lp_path_middle_any(lp_path p, const lp_id *ids, size_t n){
  * last L copies can start it (every earlier start meets that something else inside the run), so only those are tried.
  * Antecedents are the same matches read the other way: the copy before a start inside a run is that run's own
  * constituent, and before a run's first copy stands the vertex before it. */
-static size_t path_neighbours(lp_path p, const lp_id *phrase, size_t np, lp_id *out, size_t cap, bool before){
+static size_t path_neighbours_ex(lp_path p, const lp_id *phrase, size_t np,
+                                 lp_id_skip_fn skip, void *skip_ctx,
+                                 lp_id *out, size_t cap, bool before, bool *hit_boundary){
+    if (hit_boundary) *hit_boundary = false;
     if (!p.n || !np) return 0;
     lp_scan_fn scan = lp_kernels()->scan;
     uint8_t stack[24 * 64], *key = np <= 64 ? stack : lp_alloc(24 * np);
@@ -109,11 +126,31 @@ static size_t path_neighbours(lp_path p, const lp_id *phrase, size_t np, lp_id *
             }
             if (!ok || j < np) continue;
             if (before) {
-                if (!off && !i) continue;                              /* nothing stands before the phrase */
-                if (found < cap) out[found] = lp_path_id(p, off ? i : i - 1);
+                if (!off && !i) { if (hit_boundary) *hit_boundary = true; continue; }
+                size_t bi = off ? i : i - 1;
+                lp_id cand = lp_path_id(p, bi);
+                if (skip) {
+                    while (skip(skip_ctx, &cand)) {
+                        if (bi == 0) { if (hit_boundary) *hit_boundary = true; bi = SIZE_MAX; break; }
+                        bi--;
+                        cand = lp_path_id(p, bi);
+                    }
+                    if (bi == SIZE_MAX) continue;
+                }
+                if (out && found < cap) out[found] = cand;
             } else {
-                if (vi >= nv) continue;                                /* no vertex follows the phrase */
-                if (found < cap) out[found] = lp_path_id(p, vi);
+                if (vi >= nv) { if (hit_boundary) *hit_boundary = true; continue; }
+                size_t ni = vi;
+                lp_id cand = lp_path_id(p, ni);
+                if (skip) {
+                    while (skip(skip_ctx, &cand)) {
+                        ni++;
+                        if (ni >= nv) { if (hit_boundary) *hit_boundary = true; break; }
+                        cand = lp_path_id(p, ni);
+                    }
+                    if (ni >= nv) continue;
+                }
+                if (out && found < cap) out[found] = cand;
             }
             found++;
         }
@@ -121,8 +158,20 @@ static size_t path_neighbours(lp_path p, const lp_id *phrase, size_t np, lp_id *
     if (key != stack) lp_free(key);
     return found;
 }
-size_t lp_path_follows(lp_path p, const lp_id *phrase, size_t np, lp_id *out, size_t cap){ return path_neighbours(p, phrase, np, out, cap, false); }
-size_t lp_path_precedes(lp_path p, const lp_id *phrase, size_t np, lp_id *out, size_t cap){ return path_neighbours(p, phrase, np, out, cap, true); }
+size_t lp_path_follows(lp_path p, const lp_id *phrase, size_t np, lp_id *out, size_t cap){
+    return path_neighbours_ex(p, phrase, np, NULL, NULL, out, cap, false, NULL);
+}
+size_t lp_path_precedes(lp_path p, const lp_id *phrase, size_t np, lp_id *out, size_t cap){
+    return path_neighbours_ex(p, phrase, np, NULL, NULL, out, cap, true, NULL);
+}
+size_t lp_path_follows_ex(lp_path p, const lp_id *phrase, size_t np, lp_id_skip_fn skip, void *skip_ctx,
+                          lp_id *out, size_t cap, bool *reaches_end){
+    return path_neighbours_ex(p, phrase, np, skip, skip_ctx, out, cap, false, reaches_end);
+}
+size_t lp_path_precedes_ex(lp_path p, const lp_id *phrase, size_t np, lp_id_skip_fn skip, void *skip_ctx,
+                           lp_id *out, size_t cap, bool *reaches_start){
+    return path_neighbours_ex(p, phrase, np, skip, skip_ctx, out, cap, true, reaches_start);
+}
 
 /* ---- tuples */
 int lp_tuple_other(const lp_id *part, size_t n, const lp_id *at){
@@ -134,4 +183,19 @@ int lp_tuple_other(const lp_id *part, size_t n, const lp_id *at){
 bool lp_tuple_middle_any(const lp_id *part, size_t n, const lp_id *ids, size_t nids){
     for (size_t k = 1; k + 1 < n; k++) if (in(&part[k], ids, nids)) return true;
     return false;
+}
+bool lp_claim_decode(lp_path p, lp_claim_parts *out){
+    if (!out) return false;
+    memset(out, 0, sizeof *out);
+    if (!p.v || !p.n) return false;
+    size_t np = lp_path_len(p);
+    if (np < 2) return false;
+    out->subj = lp_path_id(p, 0);
+    out->obj = lp_path_id(p, p.n - 1);
+    out->arity = np > UINT32_MAX ? UINT32_MAX : (uint32_t)np;
+    if (np >= 3) {
+        out->has_relation = true;
+        out->rel = lp_path_run(p, 0) >= 2u ? out->subj : lp_path_id(p, 1);
+    }
+    return true;
 }

@@ -164,3 +164,48 @@ extern "C" int lp_gram_schmidt(double *V, size_t m, size_t d) {
         return -3;
     }
 }
+
+extern "C" int lp_qr_basis_residual(const double *Q, size_t k, size_t d, const double *v,
+                                    double *r_out, double *norm_out) {
+    if (!v || (k > 0 && !Q)) return -1;
+    if (d == 0 || d > (size_t)INT_MAX || (k > 0 && k > SIZE_MAX / d)) return -2;
+    if (!finite(v, d) || (k > 0 && !finite(Q, k * d))) return -1;
+    try {
+        std::vector<double> r(v, v + d);
+        /* Two-pass Modified Gram-Schmidt in canonical index order (Kahan-Parlett reorthogonalization),
+         * deterministic bit-for-bit across architectures with no FMA contraction. */
+        for (int pass = 0; pass < 2; pass++) {
+            for (size_t i = 0; i < k; i++) {
+                const double *qi = Q + i * d;
+                double dot = 0.0;
+                for (size_t j = 0; j < d; j++) dot += r[j] * qi[j];
+                for (size_t j = 0; j < d; j++) r[j] -= dot * qi[j];
+            }
+        }
+        double n2 = 0.0;
+        for (size_t j = 0; j < d; j++) n2 += r[j] * r[j];
+        double norm = std::sqrt(n2);
+        if (r_out) for (size_t j = 0; j < d; j++) r_out[j] = r[j];
+        if (norm_out) *norm_out = norm;
+        return 0;
+    } catch (...) {
+        return -3;
+    }
+}
+
+extern "C" int lp_qr_basis_append(double *Q, size_t *k, size_t max_k, size_t d, const double *v,
+                                  double tol, double *novelty_out) {
+    if (!Q || !k || !v || !std::isfinite(tol) || tol < 0.0) return -1;
+    if (d == 0 || d > (size_t)INT_MAX || max_k > SIZE_MAX / d || *k > max_k) return -2;
+    std::vector<double> r(d);
+    double norm = 0.0;
+    int rc = lp_qr_basis_residual(Q, *k, d, v, r.data(), &norm);
+    if (rc != 0) return rc;
+    if (novelty_out) *novelty_out = norm;
+    if (!(norm > tol) || *k >= max_k) return 0;
+    double inv = 1.0 / norm;
+    double *dst = Q + (*k) * d;
+    for (size_t j = 0; j < d; j++) dst[j] = r[j] * inv;
+    (*k)++;
+    return 1;
+}

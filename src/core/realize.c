@@ -30,12 +30,12 @@ void lp_realizer_forget(lp_realizer *w){ if (w) lp_idmap_clear(w->marks); }
 
 typedef struct {
     lp_realizer *w; const lp_tier0_record *t0; lp_realize_reader read; lp_realize_sink sink; void *context;
-    lp_realize_result *result;
+    lp_realize_result *result; uint32_t skip_mask;
 } Walk;
 
 static Mark *mark_at(Walk *k, size_t i){ return lp_idmap_at(k->w->marks, i); }
 static size_t mark_of(Walk *k, const lp_id *id){ bool fresh; size_t i = lp_idmap_put(k->w->marks, id, &fresh); if (fresh) *mark_at(k, i) = (Mark){0}; return i; }
-static bool not_text(uint32_t said){ return said == LP_SAID_CLAIM || said == LP_SAID_VOICE; }
+static bool not_text(const Walk *k, uint32_t said){ return said < 32u && (k->skip_mask & (1u << said)) != 0; }
 
 static bool emit(Walk *k, const void *bytes, size_t n){
     if (k->sink(k->context, bytes, n)) { k->result->stopped = true; return false; }
@@ -68,7 +68,7 @@ static int surface(Walk *k, const lp_id *id){
         if ((f->flags & LP_REALIZE_OPAQUE) || ((f->flags & LP_REALIZE_TUPLE) && !(f->flags & LP_REALIZE_SCALAR))) { me->surface = SURFACE_NOT; continue; }
         if (!f->n) { me->surface = SURFACE_NOT; continue; }
         me->surface = SURFACE_OPEN;
-        while (f->at < f->n && not_text(f->child[f->at].said)) f->at++;
+        while (f->at < f->n && not_text(k, f->child[f->at].said)) f->at++;
         if (f->at == f->n) { me->surface = SURFACE_TEXT; continue; }
         const lp_id *next = &f->child[f->at].id;
         if (lp_tier0_codepoint(k->t0, next) >= 0) { f->at++; continue; }
@@ -115,13 +115,14 @@ static int enter(Walk *k, const lp_id *id, bool labels){
     return 1;
 }
 
-bool lp_realize(lp_realizer *w, const lp_tier0_record *t0, const lp_id *root, uint32_t mode,
-                lp_realize_reader reader, lp_realize_sink sink, void *context, lp_realize_result *result){
+bool lp_realize_masked(lp_realizer *w, const lp_tier0_record *t0, const lp_id *root, uint32_t mode,
+                       uint32_t said_skip_mask, lp_realize_reader reader, lp_realize_sink sink,
+                       void *context, lp_realize_result *result){
     lp_realize_result none;
     if (!result) result = &none;
     memset(result, 0, sizeof *result);
     if (!w || !t0 || !root || !reader || !sink || mode > LP_REALIZE_LABELS) { errno = EINVAL; return false; }
-    Walk k = { w, t0, reader, sink, context, result };
+    Walk k = { w, t0, reader, sink, context, result, said_skip_mask };
     w->stack.n = 0;
     int got = enter(&k, root, mode == LP_REALIZE_LABELS);
     while (got >= 0 && got != 4 && w->stack.n) {
@@ -140,7 +141,7 @@ bool lp_realize(lp_realizer *w, const lp_tier0_record *t0, const lp_id *root, ui
             }
             if (!emit(&k, "]", 1)) { got = 4; break; }
         } else {
-            while (!f->repeat && f->at < f->n) { lp_realize_child child = f->child[f->at++]; if (!not_text(child.said)) f->repeat = child.run; }
+            while (!f->repeat && f->at < f->n) { lp_realize_child child = f->child[f->at++]; if (!not_text(&k, child.said)) f->repeat = child.run; }
             if (f->repeat) {
                 f->repeat--;
                 got = enter(&k, &f->child[f->at - 1].id, false);
@@ -158,4 +159,9 @@ bool lp_realize(lp_realizer *w, const lp_tier0_record *t0, const lp_id *root, ui
     w->stack.n = 0;
     if (got < 0) return false;
     return true;
+}
+
+bool lp_realize(lp_realizer *w, const lp_tier0_record *t0, const lp_id *root, uint32_t mode,
+                lp_realize_reader reader, lp_realize_sink sink, void *context, lp_realize_result *result){
+    return lp_realize_masked(w, t0, root, mode, LP_SAID_SKIP_DEFAULT, reader, sink, context, result);
 }

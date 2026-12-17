@@ -120,6 +120,27 @@ static void test_safetensors_and_gguf(void){
     }
     lp_buf_free(&st_buf);
 
+    /* SafeTensors JSON compliance: UTF-16 surrogate pair in name, reject leading '+', reject duplicate keys */
+    {
+        const char *j_surr = "{\"\\uD83D\\uDE00\":{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[0,4]}}";
+        lp_buf sb = {0}; write_u64_le(&sb, strlen(j_surr)); lp_buf_put(&sb, j_surr, strlen(j_surr));
+        uint8_t p4[4] = {0}; lp_buf_put(&sb, p4, 4);
+        lp_safetensors *ss = lp_safetensors_open(sb.b, sb.n);
+        CHECK(ss != NULL && lp_safetensors_count(ss) == 1
+              && !strcmp(lp_safetensors_name(ss, 0, NULL), "\xF0\x9F\x98\x80"), "safetensors UTF-16 surrogate pair");
+        lp_safetensors_close(ss); lp_buf_free(&sb);
+
+        const char *j_plus = "{\"w\":{\"dtype\":\"F32\",\"shape\":[+1],\"data_offsets\":[0,4]}}";
+        lp_buf pb = {0}; write_u64_le(&pb, strlen(j_plus)); lp_buf_put(&pb, j_plus, strlen(j_plus)); lp_buf_put(&pb, p4, 4);
+        CHECK(lp_safetensors_open(pb.b, pb.n) == NULL, "safetensors rejects invalid JSON leading +");
+        lp_buf_free(&pb);
+
+        const char *j_dup = "{\"w\":{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[0,4]},\"w\":{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[0,4]}}";
+        lp_buf db = {0}; write_u64_le(&db, strlen(j_dup)); lp_buf_put(&db, j_dup, strlen(j_dup)); lp_buf_put(&db, p4, 4);
+        CHECK(lp_safetensors_open(db.b, db.n) == NULL, "safetensors rejects duplicate tensor key");
+        lp_buf_free(&db);
+    }
+
     /* Minimal valid GGUF v3 buffer */
     lp_buf gb = {0};
     lp_buf_put(&gb, "GGUF", 4);

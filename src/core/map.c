@@ -33,7 +33,7 @@ static uint64_t idmap_hash(const void *m, size_t i){ return id_hash(&((const lp_
 lp_idmap *lp_idmap_sized(size_t value_bytes){ lp_idmap *m = lp_zalloc(sizeof *m); m->vsize = value_bytes; return m; }
 lp_idmap *lp_idmap_new(void){ return lp_idmap_sized(sizeof(uint32_t)); }
 void lp_idmap_free(lp_idmap *m){ if (!m) return; lp_free(m->key); lp_free(m->val); lp_free(m->s.slot); lp_free(m); }
-void lp_idmap_clear(lp_idmap *m){ m->n = 0; if (m->s.slot) memset(m->s.slot, 0, m->s.cap * sizeof *m->s.slot); }
+void lp_idmap_clear(lp_idmap *m){ if (!m) return; m->n = 0; if (m->s.slot) memset(m->s.slot, 0, m->s.cap * sizeof *m->s.slot); }
 size_t lp_idmap_count(const lp_idmap *m){ return m ? m->n : 0; }
 const lp_id *lp_idmap_key(const lp_idmap *m, size_t i){ return &m->key[i]; }
 const lp_id *lp_idmap_keys(const lp_idmap *m){ return m->key; }
@@ -80,7 +80,7 @@ int64_t lp_idindex_find(const lp_idindex *x, const lp_id *id, uint64_t *probe){
 
 /* ---- by bytes */
 uint64_t lp_hash_bytes(const void *p, size_t n){
-    const uint8_t *s = (const uint8_t *)p; uint64_t h = 1469598103934665603ull;
+    const uint8_t *s = (const uint8_t *)p; uint64_t h = 14695981039346656037ull;
     for (size_t i = 0; i < n; i++) h = (h ^ s[i]) * 1099511628211ull;
     return h;
 }
