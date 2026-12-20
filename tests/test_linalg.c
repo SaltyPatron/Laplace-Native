@@ -231,6 +231,30 @@ static void sparse_components(void){
     }
 }
 
+/* Repeat the component/bridge test outside the full Krylov workspace.
+ * Each cycle has a repeated smallest positive eigenvalue. */
+static void sparse_cycles(void){
+    enum { half=33, n=2*half, k=4 };
+    lp_affinity_edge edges[n+1];
+    double Y[n*k], lambda[k];
+    for (int joined=0;joined<=1;joined++) {
+        size_t m=0;
+        for (int i=0;i<n;i++) {
+            if (i%half<half-1) edges[m++]=(lp_affinity_edge){i,i+1,0.5};
+            if (i%half==0) edges[m++]=(lp_affinity_edge){i,i+half-1,0.5};
+            if (joined && i==half-1) edges[m++]=(lp_affinity_edge){i,i+1,1e-8};
+        }
+        int rc=lp_eigenmap_edges(edges,m,n,k,Y,lambda);
+        CHECK(rc==0,"sparse cycles %d returned %d",joined,rc);
+        if (rc) return;
+        CHECK(joined ? lambda[0]>0 && lambda[0]<1e-8 : lambda[0]==0,
+              "cycle connectivity %d, eigenvalue %g",joined,lambda[0]);
+        for (int j=1;j<k;j++)
+            CHECK(fabs(lambda[j]-(1-cos(2*acos(-1.0)/half)))<1e-8,
+                  "repeated cycle mode %d: %g",j,lambda[j]);
+    }
+}
+
 int main(void){
     procrustes();
     gram_schmidt();
@@ -238,6 +262,7 @@ int main(void){
     disconnected();
     sparse_parity();
     sparse_components();
+    sparse_cycles();
     uint64_t h1 = verify_dense();
     uint64_t h2 = verify_dense();
     printf("linalg: hash %016llx (golden %016llx)\n", (unsigned long long)h1, (unsigned long long)GOLDEN);

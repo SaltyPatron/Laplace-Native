@@ -79,8 +79,20 @@ static int sparse_modes(const Sparse &L, const Vector &s,
      * from roundoff and preserves ordering under x -> 1/(x+shift). */
     Mat F(n,k+1);
     const Index first=null_modes(s,edges,count,F);
+    /* When the Krylov workspace already spans the entire operator,
+     * diagonalize the full orthogonal complement. A single start vector
+     * cannot span an exactly repeated eigenvalue on its own. */
+    constexpr Index krylov_width=20;
+    const bool full=n<=krylov_width;
     Factor factor;
-    if (first<=k) {
+    if (first<=k && full) {
+        Eigen::HouseholderQR<Mat> qr(F.leftCols(first));
+        const Mat Q=qr.householderQ()*Mat::Identity(n,n).rightCols(n-first);
+        const Mat projected=Q.transpose()*(L*Q);
+        Eigen::SelfAdjointEigenSolver<Mat> solver(projected);
+        if (solver.info()!=Eigen::Success) return -3;
+        F.rightCols(k+1-first).noalias()=Q*solver.eigenvectors().leftCols(k+1-first);
+    } else if (first<=k) {
         factor.setShift(std::sqrt(std::numeric_limits<double>::epsilon()));
         factor.compute(L);
         if (factor.info()!=Eigen::Success || !(factor.vectorD().minCoeff()>0)) return -3;
@@ -88,21 +100,20 @@ static int sparse_modes(const Sparse &L, const Vector &s,
     InverseModes op{factor,F,1,Vector(n),Vector(k+1)};
     Vector ev=Vector::Zero(k);
     for (Index p=first;p<=k;p++) {
-        op.used=p;
-        /* Lanczos acts in the orthogonal complement. Trying to expand
-         * through deflated vectors forces a zero-residual restart. */
-        const Index ncv=std::min<Index>(n-p,20);
-        Spectra::SymEigsSolver<InverseModes> eigs(op,1,ncv);
-        eigs.init();
-        eigs.compute(Spectra::SortRule::LargestAlge,10000,1e-12);
-        if (eigs.info()!=Spectra::CompInfo::Successful) return -3;
         auto v=F.col(p);
-        /* A small relative Ritz residual in inverse space can still
-         * contain high-frequency error on weakly connected graphs.
-         * Apply the same projected inverse to polish the Ritz vector. */
-        const Vector ritz=eigs.eigenvectors().col(0);
-        op.perform_op(ritz.data(),v.data());
-        v.normalize();
+        if (!full) {
+            op.used=p;
+            const Index ncv=std::min<Index>(n-p,krylov_width);
+            Spectra::SymEigsSolver<InverseModes> eigs(op,1,ncv);
+            eigs.init();
+            eigs.compute(Spectra::SortRule::LargestAlge,10000,1e-12);
+            if (eigs.info()!=Spectra::CompInfo::Successful) return -3;
+            /* A small relative Ritz residual in inverse space can still
+             * contain high-frequency error on weakly connected graphs. */
+            const Vector ritz=eigs.eigenvectors().col(0);
+            op.perform_op(ritz.data(),v.data());
+            v.normalize();
+        }
         /* Evaluate the Rayleigh quotient as the sum of edge energies.
          * This avoids subtracting the shift for nearly disconnected
          * graphs. Check the residual on the original full operator. */
