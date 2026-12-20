@@ -61,7 +61,7 @@ bool finite(const double *p, size_t n) {
     return true;
 }
 
-template <class Matrix> int solve_map(const Matrix &L, const Eigen::VectorXd &s, size_t n, size_t k, double *Y, double *lambda) {
+template <class Matrix> int solve_map(const Matrix &L, const Eigen::VectorXd &s, size_t n, size_t k, double *Y, double *lambda, bool exact_trivial=false) {
     const Eigen::Index N=(Eigen::Index)n;
     /* One pair at a time, each the smallest of L with the pairs found so far moved above its spectrum ([0, 2]).
      * Lanczos from one start vector sees one direction of each eigenspace, so solving for k + 1 pairs at once
@@ -72,7 +72,17 @@ template <class Matrix> int solve_map(const Matrix &L, const Eigen::VectorXd &s,
      * admitted. The restart limit reports nonconvergence as -3 and
      * never publishes a prefix of the requested modes. */
     const Eigen::Index ncv = std::min<Eigen::Index>(N, 20);
-    for (Eigen::Index p = 0; p <= (Eigen::Index)k; p++) {
+    /* On a positive-degree graph L sqrt(D) 1 = 0 by construction.
+     * Deflate this known eigenpair directly. A relative stopping test
+     * against a numerically near-zero Ritz value otherwise spends many
+     * restarts finding a vector the caller always discards. Keep the
+     * dense reference and isolated-vertex convention unchanged. */
+    if (exact_trivial) {
+        F.col(0)=s.cwiseInverse();
+        F.col(0).normalize();
+        ev[0]=0.0;
+    }
+    for (Eigen::Index p = exact_trivial ? 1 : 0; p <= (Eigen::Index)k; p++) {
         Deflated<Matrix> op{L, F, p};
         Spectra::SymEigsSolver<Deflated<Matrix>> eigs(op, 1, ncv);
         eigs.init();                                  /* Spectra's fixed-seed start vector */
@@ -83,7 +93,7 @@ template <class Matrix> int solve_map(const Matrix &L, const Eigen::VectorXd &s,
     }
     std::vector<Eigen::Index> idx((size_t)ev.size());
     std::iota(idx.begin(), idx.end(), Eigen::Index(0));
-    std::stable_sort(idx.begin(), idx.end(), [&](Eigen::Index a, Eigen::Index b) { return ev[a] < ev[b]; });
+    std::stable_sort(idx.begin()+(exact_trivial ? 1 : 0), idx.end(), [&](Eigen::Index a, Eigen::Index b) { return ev[a] < ev[b]; });
     for (size_t c = 0; c < k; c++) {                  /* idx[0] is the trivial pair, D^1/2 1 at 0 */
         const Eigen::Index col = idx[c + 1];
         Eigen::VectorXd f = F.col(col).cwiseProduct(s);
@@ -165,7 +175,7 @@ extern "C" int lp_eigenmap_edges(const lp_affinity_edge *edges, size_t count,
         }
         for (;diagonal<N;diagonal++) if (s[diagonal]>0.0) L.insert(diagonal,diagonal)=1.0;
         L.makeCompressed();
-        return solve_map(L,s,n,k,Y,lambda);
+        return solve_map(L,s,n,k,Y,lambda,s.minCoeff()>0.0);
     } catch (...) {
         return -3;
     }
