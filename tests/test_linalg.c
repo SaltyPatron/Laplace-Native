@@ -199,12 +199,45 @@ static void sparse_parity(void){
     CHECK(lp_eigenmap_edges(edges,m,n,k,sparse,sl)==-1,"reject endpoint outside graph");
 }
 
+/* Three two-vertex components have two remaining null directions after
+ * removing sqrt(D). A small positive bridge must reduce nullity by one.
+ * Test the full weighted subspace, independent of its choice of basis. */
+static void sparse_components(void){
+    enum { n=6, k=4 };
+    lp_affinity_edge edges[]={{0,1,1.0},{2,3,0.5},{4,5,0.25},{0,0,0}};
+    double Y[n*k], lambda[k];
+    for (int joined=0;joined<=1;joined++) {
+        if (joined) {
+            edges[3]=edges[2]; edges[2]=edges[1];
+            edges[1]=(lp_affinity_edge){1,2,0x1p-32};
+        }
+        double degree[n]={0};
+        for (int j=0;j<3+joined;j++) {
+            degree[edges[j].a]+=edges[j].weight;
+            degree[edges[j].b]+=edges[j].weight;
+        }
+        int rc=lp_eigenmap_edges(edges,3+joined,n,k,Y,lambda);
+        CHECK(rc==0,"sparse component solve %d returned %d",joined,rc);
+        if (rc) return;
+        CHECK(lambda[0]<1e-20 && (joined ? lambda[1]>0 && lambda[1]<1e-8 : lambda[1]<1e-20),
+              "null and weak modes %g %g",lambda[0],lambda[1]);
+        CHECK(fabs(lambda[2]-(2-lambda[1]))<1e-10 && fabs(lambda[3]-2)<1e-10,
+              "bipartite symmetry and repeated modes %g %g",lambda[2],lambda[3]);
+        for (int a=0;a<k;a++) for (int b=0;b<=a;b++) {
+            double dot=0;
+            for (int i=0;i<n;i++) dot+=degree[i]*Y[i*k+a]*Y[i*k+b];
+            CHECK(fabs(dot-(a==b))<1e-10,"degree orthogonality (%d,%d) %g",a,b,dot);
+        }
+    }
+}
+
 int main(void){
     procrustes();
     gram_schmidt();
     ring();
     disconnected();
     sparse_parity();
+    sparse_components();
     uint64_t h1 = verify_dense();
     uint64_t h2 = verify_dense();
     printf("linalg: hash %016llx (golden %016llx)\n", (unsigned long long)h1, (unsigned long long)GOLDEN);

@@ -25,7 +25,9 @@ LP_API int lp_eigenmap(const double *W, size_t n, size_t k, double *Y, double *l
 /* An undirected affinity is supplied once, with a < b, positive weight,
  * and rows strictly sorted by (a,b). Missing pairs have weight zero.
  * Same normalized Laplacian, column layout and return contract as above.
- * Storage is proportional to vertices, edges and requested modes. */
+ * Positive-degree graphs reuse one sparse shifted LDLT factor for all
+ * modes. Workspace includes Cholesky fill in addition to edges and basis.
+ * Eigenvalues and residuals refer to the original unshifted graph. */
 typedef struct { uint32_t a,b; double weight; } lp_affinity_edge;
 LP_API int lp_eigenmap_edges(const lp_affinity_edge *edges, size_t count,
                              size_t n, size_t k, double *Y, double *lambda);
