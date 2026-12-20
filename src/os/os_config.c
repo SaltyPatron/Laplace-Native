@@ -970,8 +970,10 @@ static bool os_config_init_locked(const char *explicit_path, const char *profile
     copy_str(next.code_source, sizeof next.code_source, "Laplace Workspace");
     copy_str(next.code_bridge_language, sizeof next.code_bridge_language, "en");
     next.code_bridge_concepts = 2;
-    next.code_hub = 4096;
-    next.code_nodes = 400000;
+    /* A high posting count is not evidence against a file. The indexed
+     * walk stops at its fixed point unless a caller declares a bound. */
+    next.code_hub = -1;
+    next.code_nodes = INT64_MAX;
 
     EnvMap me = { 0 };
     bool isolated = false;
