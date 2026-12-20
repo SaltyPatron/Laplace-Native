@@ -164,11 +164,47 @@ static uint64_t verify_dense(void){
     return h;
 }
 
+/* A weighted chain with cross-links and a tail beyond the historical
+ * forward field width. Compare the complete normalized eigensystem in
+ * the requested subspace, including the last vertex. */
+static void sparse_parity(void){
+    enum { n=151, k=4 };
+    double W[n*n]={0}, dense[n*k], sparse[n*k], again[n*k], dl[k], sl[k], al[k];
+    lp_affinity_edge edges[2*n];
+    size_t m=0;
+    for (int i=0;i<n;i++) for (int j=i+1;j<n;j++) {
+        if (j!=i+1 && j!=i+17) continue;
+        double g=(double)(1+(i*7+j*11)%29)/32;
+        W[i*n+j]=W[j*n+i]=g;
+        edges[m++]=(lp_affinity_edge){(uint32_t)i,(uint32_t)j,g};
+    }
+    CHECK(lp_eigenmap(W,n,k,dense,dl)==0,"dense reference for sparse graph");
+    CHECK(lp_eigenmap_edges(edges,m,n,k,sparse,sl)==0,"sparse normalized Laplacian");
+    CHECK(lp_eigenmap_edges(edges,m,n,k,again,al)==0,"repeat sparse normalized Laplacian");
+    CHECK(!memcmp(sl,al,sizeof sl) && !memcmp(sparse,again,sizeof sparse),"repeatable sparse modes");
+    double err=0, residual=0;
+    for (int c=0;c<k;c++) {
+        err=fmax(err,fabs(dl[c]-sl[c]));
+        for (int i=0;i<n;i++) {
+            double d=0,w=0;
+            for (int j=0;j<n;j++) { d+=W[i*n+j]; w+=W[i*n+j]*sparse[j*k+c]; }
+            residual=fmax(residual,fabs((1-sl[c])*d*sparse[i*k+c]-w));
+            err=fmax(err,fabs(dense[i*k+c]-sparse[i*k+c]));
+        }
+    }
+    CHECK(err<1e-9 && residual<1e-10,"sparse error %g, residual %g",err,residual);
+    edges[1]=edges[0];
+    CHECK(lp_eigenmap_edges(edges,m,n,k,sparse,sl)==-1,"reject duplicate undirected edge");
+    edges[0].b=n;
+    CHECK(lp_eigenmap_edges(edges,m,n,k,sparse,sl)==-1,"reject endpoint outside graph");
+}
+
 int main(void){
     procrustes();
     gram_schmidt();
     ring();
     disconnected();
+    sparse_parity();
     uint64_t h1 = verify_dense();
     uint64_t h2 = verify_dense();
     printf("linalg: hash %016llx (golden %016llx)\n", (unsigned long long)h1, (unsigned long long)GOLDEN);

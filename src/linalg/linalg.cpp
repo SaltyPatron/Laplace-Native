@@ -19,6 +19,7 @@
 #include <vector>
 
 #include <Eigen/Core>
+#include <Eigen/SparseCore>
 #include <Eigen/QR>
 #include <Eigen/SVD>
 #include <Eigen/LU>
@@ -39,9 +40,9 @@ template <class V> void canon(V &&v) {
 }
 
 /* L x + 3 F F^T x: the found pairs (columns of F, orthonormal) moved from [0, 2] to [3, 5]. */
-struct Deflated {
+template <class Matrix> struct Deflated {
     using Scalar = double;
-    const Mat &L;
+    const Matrix &L;
     const Mat &F;
     Eigen::Index m;                                       /* columns of F found so far */
     Eigen::Index rows() const { return L.rows(); }
@@ -60,11 +61,44 @@ bool finite(const double *p, size_t n) {
     return true;
 }
 
+template <class Matrix> int solve_map(const Matrix &L, const Eigen::VectorXd &s, size_t n, size_t k, double *Y, double *lambda) {
+    const Eigen::Index N=(Eigen::Index)n;
+    /* One pair at a time, each the smallest of L with the pairs found so far moved above its spectrum ([0, 2]).
+     * Lanczos from one start vector sees one direction of each eigenspace, so solving for k + 1 pairs at once
+     * misses the second of a repeated eigenvalue (the ring's cos and sin); deflation finds it next. */
+    Mat F(N, (Eigen::Index)k + 1);
+    Eigen::VectorXd ev((Eigen::Index)k + 1);
+    /* Krylov workspace width, independent of the number of graph nodes
+     * admitted. The restart limit reports nonconvergence as -3 and
+     * never publishes a prefix of the requested modes. */
+    const Eigen::Index ncv = std::min<Eigen::Index>(N, 20);
+    for (Eigen::Index p = 0; p <= (Eigen::Index)k; p++) {
+        Deflated<Matrix> op{L, F, p};
+        Spectra::SymEigsSolver<Deflated<Matrix>> eigs(op, 1, ncv);
+        eigs.init();                                  /* Spectra's fixed-seed start vector */
+        eigs.compute(Spectra::SortRule::SmallestAlge, 10000, 1e-12);
+        if (eigs.info() != Spectra::CompInfo::Successful) return -3;
+        ev[p] = eigs.eigenvalues()[0];
+        F.col(p) = eigs.eigenvectors().col(0);
+    }
+    std::vector<Eigen::Index> idx((size_t)ev.size());
+    std::iota(idx.begin(), idx.end(), Eigen::Index(0));
+    std::stable_sort(idx.begin(), idx.end(), [&](Eigen::Index a, Eigen::Index b) { return ev[a] < ev[b]; });
+    for (size_t c = 0; c < k; c++) {                  /* idx[0] is the trivial pair, D^1/2 1 at 0 */
+        const Eigen::Index col = idx[c + 1];
+        Eigen::VectorXd f = F.col(col).cwiseProduct(s);
+        canon(f);
+        for (size_t i = 0; i < n; i++) Y[i * k + c] = f[(Eigen::Index)i];
+        if (lambda) lambda[c] = std::max(0.0, ev[col]);
+    }
+    return 0;
+}
+
 }  // namespace
 
 extern "C" int lp_eigenmap(const double *W, size_t n, size_t k, double *Y, double *lambda) {
     if (!W || !Y) return -1;
-    if (k == 0 || n < k + 2 || n > (size_t)INT_MAX || n > SIZE_MAX / n) return -2;
+    if (k == 0 || n < 3 || k > n - 2 || n > (size_t)INT_MAX || n > SIZE_MAX / n) return -2;
     if (!finite(W, n * n)) return -1;
     const Eigen::Index N = (Eigen::Index)n;
     try {
@@ -85,32 +119,53 @@ extern "C" int lp_eigenmap(const double *W, size_t n, size_t k, double *Y, doubl
             for (Eigen::Index j = 0; j < N; j++)
                 L(i, j) = i == j ? (s[i] > 0.0 ? 1.0 : 0.0) : -(A(i, j) * s[i]) * s[j];
 
-        /* One pair at a time, each the smallest of L with the pairs found so far moved above its spectrum ([0, 2]).
-         * Lanczos from one start vector sees one direction of each eigenspace, so solving for k + 1 pairs at once
-         * misses the second of a repeated eigenvalue (the ring's cos and sin); deflation finds it next. */
-        Mat F(N, (Eigen::Index)k + 1);
-        Eigen::VectorXd ev((Eigen::Index)k + 1);
-        const Eigen::Index ncv = std::min<Eigen::Index>(N, 20);
-        for (Eigen::Index p = 0; p <= (Eigen::Index)k; p++) {
-            Deflated op{L, F, p};
-            Spectra::SymEigsSolver<Deflated> eigs(op, 1, ncv);
-            eigs.init();                                  /* Spectra's fixed-seed start vector */
-            eigs.compute(Spectra::SortRule::SmallestAlge, 10000, 1e-12);
-            if (eigs.info() != Spectra::CompInfo::Successful) return -3;
-            ev[p] = eigs.eigenvalues()[0];
-            F.col(p) = eigs.eigenvectors().col(0);
+        return solve_map(L,s,n,k,Y,lambda);
+    } catch (...) {
+        return -3;
+    }
+}
+
+extern "C" int lp_eigenmap_edges(const lp_affinity_edge *edges, size_t count,
+                                   size_t n, size_t k, double *Y, double *lambda) {
+    if ((!edges && count) || !Y) return -1;
+    if (k == 0 || n < 3 || k > n - 2 || n > (size_t)INT_MAX ||
+        count > ((size_t)std::numeric_limits<Eigen::Index>::max() - n) / 2) return -2;
+    const Eigen::Index N = (Eigen::Index)n;
+    try {
+        Eigen::VectorXd s = Eigen::VectorXd::Zero(N);
+        using Sparse = Eigen::SparseMatrix<double, Eigen::RowMajor, Eigen::Index>;
+        Eigen::Matrix<Eigen::Index,Eigen::Dynamic,1> widths =
+            Eigen::Matrix<Eigen::Index,Eigen::Dynamic,1>::Ones(N);
+        /* In lexicographic pair order a row sees all its lower neighbours,
+         * then all its higher ones, in exactly the dense degree-sum order. */
+        for (size_t i=0; i<count; i++) {
+            const auto &e=edges[i];
+            if (e.a>=e.b || e.b>=n || !std::isfinite(e.weight) || !(e.weight>0)) return -1;
+            if (i && (edges[i-1].a>e.a || (edges[i-1].a==e.a && edges[i-1].b>=e.b))) return -1;
+            s[e.a]+=e.weight; s[e.b]+=e.weight;
+            widths[e.a]++; widths[e.b]++;
         }
-        std::vector<Eigen::Index> idx((size_t)ev.size());
-        std::iota(idx.begin(), idx.end(), Eigen::Index(0));
-        std::stable_sort(idx.begin(), idx.end(), [&](Eigen::Index a, Eigen::Index b) { return ev[a] < ev[b]; });
-        for (size_t c = 0; c < k; c++) {                  /* idx[0] is the trivial pair, D^1/2 1 at 0 */
-            const Eigen::Index col = idx[c + 1];
-            Eigen::VectorXd f = F.col(col).cwiseProduct(s);
-            canon(f);
-            for (size_t i = 0; i < n; i++) Y[i * k + c] = f[(Eigen::Index)i];
-            if (lambda) lambda[c] = std::max(0.0, ev[col]);
+        Sparse L(N,N);
+        L.reserve(widths);
+        for (Eigen::Index i=0; i<N; i++) {
+            if (!std::isfinite(s[i])) return -1;
+            s[i]=s[i]>0.0 ? 1.0/std::sqrt(s[i]) : 0.0;
         }
-        return 0;
+        /* Insert the diagonal as we reach its row. All inserts append to
+         * their own row, including both sides of a high-degree vertex. */
+        Eigen::Index diagonal=0;
+        for (size_t i=0; i<count; i++) {
+            const auto &e=edges[i];
+            while (diagonal<=e.a) {
+                if (s[diagonal]>0.0) L.insert(diagonal,diagonal)=1.0;
+                diagonal++;
+            }
+            L.insert(e.a,e.b)=-(e.weight*s[e.a])*s[e.b];
+            L.insert(e.b,e.a)=-(e.weight*s[e.b])*s[e.a];
+        }
+        for (;diagonal<N;diagonal++) if (s[diagonal]>0.0) L.insert(diagonal,diagonal)=1.0;
+        L.makeCompressed();
+        return solve_map(L,s,n,k,Y,lambda);
     } catch (...) {
         return -3;
     }

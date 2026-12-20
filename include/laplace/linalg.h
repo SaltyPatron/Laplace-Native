@@ -22,6 +22,14 @@ extern "C" {
  * NULL) their eigenvalues. 1 <= k <= n - 2. */
 LP_API int lp_eigenmap(const double *W, size_t n, size_t k, double *Y, double *lambda);
 
+/* An undirected affinity is supplied once, with a < b, positive weight,
+ * and rows strictly sorted by (a,b). Missing pairs have weight zero.
+ * Same normalized Laplacian, column layout and return contract as above.
+ * Storage is proportional to vertices, edges and requested modes. */
+typedef struct { uint32_t a,b; double weight; } lp_affinity_edge;
+LP_API int lp_eigenmap_edges(const lp_affinity_edge *edges, size_t count,
+                             size_t n, size_t k, double *Y, double *lambda);
+
 /* Orthogonal Procrustes about the origin: the rotation R (d x d, det +1) and scale s that minimize |s A R - B| for
  * A, B (n x d), from the SVD (JacobiSVD) of A^T B. Center A and B first for a rigid fit. scale may be NULL. */
 LP_API int lp_procrustes(const double *A, const double *B, size_t n, size_t d, double *R, double *scale);
