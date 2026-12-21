@@ -123,6 +123,16 @@ int main(int argc, char **argv){
               strlen(out) == 131072 + 4 && !strcmp(out + 131072, "tail")), "complete capture and exit code");
         free(out);
     }
+#ifdef _WIN32
+    {
+        char *large = malloc(32768);
+        memset(large, 'a', 32767); large[32767] = 0;
+        char *av[] = { exe, "child-exit", "0", large, NULL };
+        char *out = NULL; int code = -1;
+        CHECK(!os_run_captured(av, 0, 0, &out, &code), "overlong argv must not execute a prefix");
+        free(out); free(large);
+    }
+#endif
     /* VM reserve + commit + discard + release */
     void *vm = os_vm_reserve(1024 * 1024);
     CHECK(vm != NULL, "os_vm_reserve");

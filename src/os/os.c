@@ -638,27 +638,42 @@ int statvfs(const char *path, struct statvfs *v){
     return 0;
 }
 pid_t fork(void){ errno = ENOSYS; return -1; }
-static void quote(wchar_t *out, size_t *n, size_t cap, const char *arg){
-    wchar_t *w = wide(arg); if (!w) return;
-    if (*n + 1 < cap) out[(*n)++] = L'"';
+static int quote(wchar_t *out, size_t *n, size_t cap, const char *arg){
+    wchar_t *w = wide(arg);
+    if (!w) return 0;
+    if (*n >= cap) goto too_long;
+    out[(*n)++] = L'"';
     for (const wchar_t *p = w; ; p++) {
-        size_t bs = 0; while (*p == L'\\') { bs++; p++; }
-        if (!*p) { for (size_t i = 0; i < bs * 2 && *n + 1 < cap; i++) out[(*n)++] = L'\\'; break; }
-        if (*p == L'"') { for (size_t i = 0; i < bs * 2 + 1 && *n + 1 < cap; i++) out[(*n)++] = L'\\'; }
-        else for (size_t i = 0; i < bs && *n + 1 < cap; i++) out[(*n)++] = L'\\';
-        if (*n + 1 < cap) out[(*n)++] = *p;
+        size_t bs = 0;
+        while (*p == L'\\') { bs++; p++; }
+        size_t copies = !*p ? 2*bs : *p == L'"' ? 2*bs+1 : bs;
+        if (copies >= cap - *n) goto too_long;
+        for (size_t i = 0; i < copies; i++) out[(*n)++] = L'\\';
+        if (!*p) break;
+        out[(*n)++] = *p;
     }
-    if (*n + 1 < cap) out[(*n)++] = L'"';
+    out[(*n)++] = L'"';
     free(w);
+    return 1;
+too_long:
+    free(w);
+    errno = E2BIG;
+    return 0;
 }
 static SRWLOCK env_lock = SRWLOCK_INIT;
 static int run_logged(const char *exe, char *const argv[], const char *log, const char *var, const char *value,
                       DWORD wait_ms, int *timed){
     if (timed) *timed = 0;
-    wchar_t *cmd = malloc(sizeof(wchar_t) * 32768);
+    /* CreateProcessW counts the NUL in its 32767 UTF-16 code-unit
+     * command line. Reject the whole command if escaping exceeds it. */
+    const size_t capacity = 32767;
+    wchar_t *cmd = malloc(sizeof(wchar_t) * capacity);
     if (!cmd) { errno = ENOMEM; return -1; }
     size_t n = 0;
-    for (int i = 0; argv[i]; i++) { if (i && n + 1 < 32768) cmd[n++] = L' '; quote(cmd, &n, 32768, argv[i]); }
+    for (int i = 0; argv[i]; i++) {
+        if (i && n < capacity - 1) cmd[n++] = L' ';
+        if (!quote(cmd, &n, capacity - 1, argv[i])) { free(cmd); return -1; }
+    }
     cmd[n] = 0;
     SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
     wchar_t *wl = log ? wide(log) : NULL, *we = wide(exe);
@@ -703,7 +718,8 @@ int os_run_captured(char *const argv[], int timeout_s, size_t cap, char **out, i
     static volatile long serial;
     const char *tmp = getenv("TEMP"); if (!tmp || !*tmp) tmp = getenv("TMP"); if (!tmp || !*tmp) tmp = ".";
     char log[1024];
-    snprintf(log, sizeof log, "%s/laplace-run-%lu-%ld.log", tmp, (unsigned long)GetCurrentProcessId(), InterlockedIncrement(&serial));
+    int log_len = snprintf(log, sizeof log, "%s/laplace-run-%lu-%ld.log", tmp, (unsigned long)GetCurrentProcessId(), InterlockedIncrement(&serial));
+    if (log_len < 0 || (size_t)log_len >= sizeof log) { errno = ENAMETOOLONG; return 0; }
     int timed = 0;
     int rc = run_logged(argv[0], argv, log, NULL, NULL, timeout_s > 0 ? (DWORD)timeout_s * 1000u : INFINITE, &timed);
     if (rc < 0) { remove(log); return 0; }
