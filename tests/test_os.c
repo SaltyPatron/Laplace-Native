@@ -115,7 +115,7 @@ int main(int argc, char **argv){
 
     /* The tail contains the actual result. A prefix is only a display
      * request, it must not close the pipe while the child is writing. */
-    for (size_t cap = 0; cap <= 8; cap += 8) {
+    for (size_t cap = LP_CAPTURE_ALL; cap <= 8; cap += 8) {
         char *av[] = { exe, "child-log", NULL };
         char *out = NULL; int code = -1;
         int ok = os_run_captured(av, 0, cap, &out, &code);
@@ -129,7 +129,7 @@ int main(int argc, char **argv){
         memset(large, 'a', 32767); large[32767] = 0;
         char *av[] = { exe, "child-exit", "0", large, NULL };
         char *out = NULL; int code = -1;
-        CHECK(!os_run_captured(av, 0, 0, &out, &code), "overlong argv must not execute a prefix");
+        CHECK(!os_run_captured(av, 0, LP_CAPTURE_ALL, &out, &code), "overlong argv must not execute a prefix");
         free(out); free(large);
     }
 #endif
