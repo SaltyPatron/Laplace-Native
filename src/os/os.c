@@ -15,6 +15,41 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Zero cap retains the entire verifier stream. With a requested prefix
+ * the pipe must still be drained, or closing it can change the child's
+ * exit status. BUFSIZ is transfer granularity only. */
+typedef struct { char *data; size_t len, room; } Captured;
+static int capture_append(Captured *dst, const char *src, size_t n, size_t cap){
+    if (cap && n > cap - 1 - dst->len) n = cap - 1 - dst->len;
+    if (n > SIZE_MAX - 1 - dst->len) return 0;
+    size_t need = dst->len + n + 1;
+    if (need > dst->room) {
+        size_t room = dst->room <= SIZE_MAX/2 ? dst->room * 2 : need;
+        if (room < need) room = need;
+        if (cap && room > cap) room = cap;
+        char *p = realloc(dst->data, room);
+        if (!p) return 0;
+        dst->data = p;
+        dst->room = room;
+    }
+    if (n) memcpy(dst->data + dst->len, src, n);
+    dst->len += n;
+    dst->data[dst->len] = 0;
+    return 1;
+}
+
+static int finish_capture(Captured *dst, int ok, size_t cap, int timed, int seconds, char **out){
+    char message[sizeof("\n[stopped after 2147483647 s]\n")];
+    int n = timed ? snprintf(message, sizeof message, "\n[stopped after %d s]\n", seconds) : 0;
+    if (!ok || n < 0 || (size_t)n >= sizeof message ||
+        !capture_append(dst, message, (size_t)n, cap)) {
+        free(dst->data);
+        return 0;
+    }
+    *out = dst->data;
+    return 1;
+}
+
 void os_list_free(os_list *l){
     if (!l) return;
     for (size_t i = 0; i < l->n; i++) free(l->item[i]);
@@ -204,11 +239,12 @@ int os_run_captured(char *const argv[], int timeout_s, size_t cap, char **out, i
     }
     setpgid(pid, pid);
     close(fds[1]);
-    char *buf = malloc(cap); size_t n = 0;
-    if (!buf) { close(fds[0]); kill(-pid, SIGTERM); waitpid(pid, NULL, 0); return 0; }
+    Captured capture = {0};
+    char chunk[BUFSIZ];
     uint64_t deadline = timeout_s > 0 ? os_monotonic_ns() + (uint64_t)timeout_s * 1000000000ull : 0;
     int timed = 0;
-    while (n + 1 < cap) {
+    int ok = 1;
+    for (;;) {
         int left = -1;
         if (timeout_s > 0) {
             int64_t ms = ((int64_t)deadline - (int64_t)os_monotonic_ns()) / 1000000ll;
@@ -218,19 +254,18 @@ int os_run_captured(char *const argv[], int timeout_s, size_t cap, char **out, i
         struct pollfd p = { .fd = fds[0], .events = POLLIN };
         int w = poll(&p, 1, left);
         if (w == 0) { timed = 1; break; }
-        if (w < 0) break;
-        ssize_t r = read(fds[0], buf + n, cap - 1 - n);
-        if (r <= 0) break;
-        n += (size_t)r;
+        if (w < 0) { if (errno == EINTR) continue; ok = 0; break; }
+        ssize_t r = read(fds[0], chunk, sizeof chunk);
+        if (!r) break;
+        if (r < 0) { if (errno == EINTR) continue; ok = 0; break; }
+        if (!capture_append(&capture, chunk, (size_t)r, cap)) { ok = 0; break; }
     }
     close(fds[0]);
-    buf[n] = 0;
-    if (timed) { kill(-pid, SIGTERM); snprintf(buf + n, cap - n, "\n[stopped after %d s]\n", timeout_s); }
+    if (timed || !ok) kill(-pid, SIGKILL);
     int st = 0;
-    waitpid(pid, &st, 0);
+    while (waitpid(pid, &st, 0) < 0) if (errno != EINTR) { ok = 0; break; }
     *code = timed ? 124 : WIFEXITED(st) ? WEXITSTATUS(st) : 128;
-    *out = buf;
-    return 1;
+    return finish_capture(&capture, ok, cap, timed, timeout_s, out);
 }
 
 #else
@@ -672,14 +707,22 @@ int os_run_captured(char *const argv[], int timeout_s, size_t cap, char **out, i
     int timed = 0;
     int rc = run_logged(argv[0], argv, log, NULL, NULL, timeout_s > 0 ? (DWORD)timeout_s * 1000u : INFINITE, &timed);
     if (rc < 0) { remove(log); return 0; }
-    char *buf = malloc(cap); if (!buf) { remove(log); return 0; }
-    size_t n = 0; FILE *f = fopen(log, "rb");
-    if (f) { n = fread(buf, 1, cap - 1, f); fclose(f); }
+    Captured capture = {0};
+    char chunk[BUFSIZ];
+    FILE *f = fopen(log, "rb");
+    int ok = f != NULL;
+    if (f) {
+        size_t n;
+        while ((n = fread(chunk, 1, sizeof chunk, f)) > 0) {
+            if (!capture_append(&capture, chunk, n, cap)) { ok = 0; break; }
+            if (cap && capture.len == cap - 1) break;
+        }
+        if (ferror(f)) ok = 0;
+        fclose(f);
+    }
     remove(log);
-    buf[n] = 0;
-    if (timed) snprintf(buf + n, cap - n, "\n[stopped after %d s]\n", timeout_s);
-    *code = rc; *out = buf;
-    return 1;
+    *code = rc;
+    return finish_capture(&capture, ok, cap, timed, timeout_s, out);
 }
 pid_t waitpid(pid_t pid, int *status, int options){ (void)pid; (void)status; (void)options; errno = ECHILD; return -1; }
 int pipe(int fd[2]){ return _pipe(fd, 1 << 16, _O_BINARY); }

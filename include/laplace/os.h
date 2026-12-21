@@ -94,7 +94,7 @@ int os_self_exe(char *buf, size_t cap);
 int os_run_logged(const char *exe, char *const argv[], const char *log, const char *var, const char *value);
 
 /* argv[0] run to its end, or stopped after timeout_s seconds (0: no limit, its process group with it on POSIX), its
- * standard output and error read back into *out (malloc'd, NUL-terminated, at most cap - 1 bytes): 1, and *code its
+ * standard output and error read back into *out (malloc'd, NUL-terminated, all bytes if cap = 0, else at most cap - 1 bytes): 1, and *code its
  * exit status (124 when stopped, 128 when it died), or 0 when it could not be started. */
 int os_run_captured(char *const argv[], int timeout_s, size_t cap, char **out, int *code);
 

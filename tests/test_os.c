@@ -47,6 +47,11 @@ static int cmp_desc_ctx(const void *a, const void *b, void *ctx){
 }
 
 int main(int argc, char **argv){
+    if (argc > 1 && !strcmp(argv[1], "child-log")) {
+        for (size_t i = 0; i < 131072; i++) putchar('x');
+        fputs("tail", stdout);
+        return 7;
+    }
     if (argc > 1 && !strcmp(argv[1], "child-exit")) { printf("hello\n"); return atoi(argv[2]); }
     if (argc > 1 && !strcmp(argv[1], "child-env")) { printf("%s\n", getenv("LAPLACE_OS_TEST") ? getenv("LAPLACE_OS_TEST") : "(unset)"); return 0; }
     if (argc > 1 && !strcmp(argv[1], "child-sleep")) {
@@ -108,6 +113,16 @@ int main(int argc, char **argv){
         free(out);
     }
 
+    /* The tail contains the actual result. A prefix is only a display
+     * request, it must not close the pipe while the child is writing. */
+    for (size_t cap = 0; cap <= 8; cap += 8) {
+        char *av[] = { exe, "child-log", NULL };
+        char *out = NULL; int code = -1;
+        int ok = os_run_captured(av, 0, cap, &out, &code);
+        CHECK(ok && code == 7 && out && (cap ? strlen(out) == cap-1 :
+              strlen(out) == 131072 + 4 && !strcmp(out + 131072, "tail")), "complete capture and exit code");
+        free(out);
+    }
     /* VM reserve + commit + discard + release */
     void *vm = os_vm_reserve(1024 * 1024);
     CHECK(vm != NULL, "os_vm_reserve");
