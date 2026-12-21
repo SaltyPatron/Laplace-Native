@@ -171,6 +171,34 @@ lp_ref lp_text_segments(lp_text *c, const uint8_t *s, size_t n, lp_text_segment_
     return lp_text_decompose_segments(c, s, n, NULL, NULL, visit, sink);
 }
 
+bool lp_text_code_keys(lp_text *c,const uint8_t *s,size_t n,lp_text_segment_fn visit,void *sink){
+    if(!c || !s || !visit || n>INT32_MAX)return false;
+    /* A syntax leaf is composed by the text reader as a whole. The word
+     * constituents of an identifier are not independent search obligations.
+     * Use the continuation class also at the start to retain numeric keys. */
+    bool emitted=false;
+    for(size_t i=0;i<n;){
+        size_t start=i;
+        while(i<n){
+            size_t next=i;
+            uint32_t cp;
+            if(!lp_utf8_next(s,n,&next,&cp))return false;
+            if(!u_hasBinaryProperty((UChar32)cp,UCHAR_XID_CONTINUE)){
+                if(i==start)start=i=next;
+                break;
+            }
+            i=next;
+        }
+        if(i>start){
+            lp_ref root=lp_text_decompose(c,s+start,i-start,NULL,NULL);
+            visit(sink,start,i-start,&root);
+            emitted=true;
+        }
+    }
+    if(n && !emitted)lp_text_segments(c,s,n,visit,sink);
+    return true;
+}
+
 lp_ref lp_text_decompose_segments(lp_text *c, const uint8_t *s, size_t n,
     lp_compose_fn compose, void *compose_sink, lp_text_segment_fn visit, void *segment_sink){
     c->segment = visit; c->segment_sink = segment_sink;

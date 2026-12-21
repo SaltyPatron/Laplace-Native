@@ -850,6 +850,9 @@ typedef void (*lp_text_segment_fn)(void *sink, size_t offset, size_t length, con
  * when capacity is smaller. Read before reusing the text context. */
 LP_API size_t lp_text_sentence_ends(const lp_text *, size_t *ends, size_t capacity);
 LP_API lp_ref lp_text_segments(lp_text *, const uint8_t *s, size_t n, lp_text_segment_fn, void *sink);
+/* Whole source identifiers, including connectors. Each key is the ordinary
+ * text trunk of the exact source span. Symbol-only queries retain segments. */
+LP_API bool lp_text_code_keys(lp_text *, const uint8_t *s, size_t n, lp_text_segment_fn, void *sink);
 /* Record compositions and visit their word segments in the same decomposition.
  * A tier is Merkle DAG height (1 + max(child.tier)), not a lexical category;
  * singleton levels reuse their child without wrapper nodes. Consumers must use

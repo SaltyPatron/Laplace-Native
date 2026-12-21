@@ -38,6 +38,13 @@ int main(void){
     lp_id ordinary;
     CHECK(segments.count == 9 && segments.offset == strlen(segment_text), "actual segments include atoms, words and separators");
     CHECK(lp_text_id(tx,segment_text,strlen(segment_text),&ordinary) && lp_id_eq(&ordinary,&segmented.id), "visiting segments preserves the root and clears callback state");
+    const char *code[]={"_call_name_2", "cafe\xcc\x81_\xce\xb1", "++"};
+    for(size_t k=0;k<sizeof code/sizeof code[0];k++){
+        Segments keys={code[k],0,0,segments.reader};
+        CHECK(lp_text_code_keys(tx,(const uint8_t *)code[k],strlen(code[k]),check_segment,&keys)
+              && keys.count==(k==2 ? 2 : 1) && keys.offset==strlen(code[k]),
+              "source search retains identifier roots and symbol-only segments");
+    }
     segments.offset = segments.count = 0;
     size_t composed = 0;
     lp_ref recorded = lp_text_decompose_segments(tx,(const uint8_t *)segment_text,strlen(segment_text),
