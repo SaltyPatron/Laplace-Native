@@ -615,6 +615,14 @@ static bool load_modular_installation(const char *path, const lp_json *client_js
             return cfg_err(err, err_cap, "client requires its own database role");
         }
         const char *work = lp_json_get_str(cli, cli_obj, "work", NULL);
+        const char *journal = lp_json_get_str(cli, cli_obj, "journal_database", NULL);
+        if (journal) {
+            if (!*journal || strlen(journal) >= sizeof c->journal_database) {
+                lp_json_free(j); free(txt);
+                return cfg_err(err, err_cap, "Invalid operator journal database name");
+            }
+            copy_str(c->journal_database, sizeof c->journal_database, journal);
+        }
         const char *data = lp_json_get_str(cli, cli_obj, "data", NULL);
         const char *src = lp_json_get_str(cli, cli_obj, "source", NULL);
         const char *models = lp_json_get_str(cli, cli_obj, "models", NULL);
@@ -1169,6 +1177,7 @@ const char *os_config_var(const char *name) {
     else if (!strcmp(name, "LAPLACE_TIER0")) slot = c->tier0;
     else if (!strcmp(name, "LAPLACE_HIGHWAY")) slot = c->highway;
     else if (!strcmp(name, "LAPLACE_CONNINFO")) slot = c->conninfo;
+    else if (!strcmp(name, "LAPLACE_INGEST_APP_DATABASE")) slot = c->journal_database;
 
     if (c->explicit_config && slot && *slot) return slot;
     const char *env = getenv(name);

@@ -180,6 +180,7 @@ typedef struct {
     int64_t code_nodes;
 
     int  explicit_config;         /* 1 when loaded via --config / LAPLACE_CONFIG */
+    char journal_database[64];    /* app database on the selected substrate server */
 } os_config_t;
 
 /* Load/reload process configuration. When explicit_path is non-NULL/non-empty, missing or malformed
