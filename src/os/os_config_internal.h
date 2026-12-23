@@ -30,9 +30,9 @@
 #include <sys/stat.h>
 #endif
 
-static pthread_mutex_t g_cfg_mu = PTHREAD_MUTEX_INITIALIZER;
-static os_config_t g_cfg;
-static int g_cfg_ready = 0;
+#ifndef _WIN32
+extern char lp_oscfg_leased_root[4096];
+#endif
 
 enum {
     PIN_TIMES         = 1u << 0,

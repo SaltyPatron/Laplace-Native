@@ -216,16 +216,16 @@ static bool load_modular_installation(const char *path, const lp_json *client_js
     else if (prefix && *prefix) lp_oscfg_path_join(c->release, sizeof c->release, prefix, "current");
 
 #ifndef _WIN32
-    if (client_json && leased_root[0]) {
+    if (client_json && lp_oscfg_leased_root[0]) {
         char *base = prefix && *prefix ? realpath(prefix, NULL) : NULL;
         size_t len = base ? strlen(base) : 0;
-        bool inside = len && !strncmp(leased_root, base, len) && leased_root[len] == '/';
+        bool inside = len && !strncmp(lp_oscfg_leased_root, base, len) && lp_oscfg_leased_root[len] == '/';
         free(base);
-        if (!inside || (release && *release && strcmp(leased_root, c->release))) {
+        if (!inside || (release && *release && strcmp(lp_oscfg_leased_root, c->release))) {
             lp_json_free(j); free(txt);
             return lp_oscfg_cfg_err(err, err_cap, "client installation does not select the running package");
         }
-        lp_oscfg_copy_path(c->release, sizeof c->release, leased_root);
+        lp_oscfg_copy_path(c->release, sizeof c->release, lp_oscfg_leased_root);
     }
 #endif
 

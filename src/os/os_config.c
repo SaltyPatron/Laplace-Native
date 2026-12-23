@@ -1,5 +1,9 @@
 #include "os_config_internal.h"
 
+static pthread_mutex_t g_cfg_mu = PTHREAD_MUTEX_INITIALIZER;
+static os_config_t g_cfg;
+static int g_cfg_ready = 0;
+
 bool lp_oscfg_cfg_err(char *err, size_t cap, const char *fmt, ...) {
     if (err && cap) {
         va_list ap;
@@ -46,9 +50,9 @@ void lp_oscfg_path_join(char *out, size_t cap, const char *a, const char *b) {
 /* storage.py retires a release only while holding the exclusive side of
    this lock. Resolve the actual executable, never the mutable current link.
    The descriptor is process-owned and closed by the kernel on exit/exec. */
-static char leased_root[4096];
+char lp_oscfg_leased_root[4096];
 static bool acquire_runtime_lease(char *err, size_t cap) {
-    if (leased_root[0]) return true;
+    if (lp_oscfg_leased_root[0]) return true;
     char exe[4096], dir[4096], root[4096], file[4096];
     if (os_self_exe(exe, sizeof exe) <= 0) return lp_oscfg_cfg_err(err, cap, "cannot locate running executable");
     path_dirname(exe, dir, sizeof dir);
@@ -65,7 +69,7 @@ static bool acquire_runtime_lease(char *err, size_t cap) {
         if (fd >= 0) close(fd);
         return lp_oscfg_cfg_err(err, cap, "cannot acquire installed runtime lease: %s", file);
     }
-    lp_oscfg_copy_path(leased_root, sizeof leased_root, root);
+    lp_oscfg_copy_path(lp_oscfg_leased_root, sizeof lp_oscfg_leased_root, root);
     return true;
 }
 #endif
