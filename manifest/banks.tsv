@@ -19,7 +19,7 @@ chess_termination	chess_termination	chess	physicality	4	132	enum
 chess_speed	chess_speed	chess	physicality	3	136	enum
 chess_strength	chess_strength	chess	physicality	3	139	enum
 chess_game	chess_game	chess	physicality	18	142	flags
-math_class	math_class	math	entity	4	160	enum
+math_class	math_class	math	physicality	4	160	enum
 math_kind	math_kind	math	physicality	5	164	enum
 math_proof	math_proof	math	physicality	16	169	flags
 math_form	math_form	math	physicality	24	192	flags
