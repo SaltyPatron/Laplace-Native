@@ -152,24 +152,67 @@ static const lp_tier0_record *publish_index(const lp_tier0_record *table, size_t
     if (!x->slot_of_codepoint || !x->codepoint_of_slot) goto invalid;
     memset(x->slot_of_codepoint, 0xff, (size_t)LP_TIER0_COUNT * sizeof(uint32_t));
 
-    for (size_t i = 0; i < count; i++) {
-        lp_coord c; memcpy(c.m, table[i].m, sizeof c.m);
-        if ((i && memcmp(table[i - 1].id.b, table[i].id.b, 16) >= 0)
-            || table[i].rank >= LP_TIER0_COUNT || ranks[table[i].rank]++
-            || table[i].pad || !lp_coord_inside(&c) || lp_hilbert4(&c) != table[i].hilbert)
-            goto invalid;
+    const lp_hilbert4_batch_fn hilbert_batch = lp_kernels()->hilbert4_batch;
+    lp_coord h_coords[16];
+    uint64_t h_vals[16];
+    for (size_t base = 0; base < count; base += 16) {
+        size_t nb = count - base < 16 ? count - base : 16;
+        if (base + 32 < count) __builtin_prefetch(table + base + 32, 0, 0);
+        for (size_t j = 0; j < nb; j++) {
+            size_t i = base + j;
+            if (j + 8 < nb) {
+                uint32_t pr = table[i + 8].rank;
+                if (pr < LP_TIER0_COUNT) __builtin_prefetch(ranks + pr, 1, 1);
+            }
+            memcpy(h_coords[j].m, table[i].m, sizeof h_coords[j].m);
+            if ((i && memcmp(table[i - 1].id.b, table[i].id.b, 16) >= 0)
+                || table[i].rank >= LP_TIER0_COUNT || ranks[table[i].rank]++
+                || table[i].pad || !lp_coord_inside(&h_coords[j]))
+                goto invalid;
+        }
+        hilbert_batch(h_coords, nb, h_vals);
+        for (size_t j = 0; j < nb; j++) {
+            if (h_vals[j] != table[base + j].hilbert) goto invalid;
+        }
     }
     x->ids = lp_idindex_build(table, count, sizeof *table);
     if (!x->ids) goto invalid;
+    const lp_hash_cp_fn hash_cps = lp_kernels()->hash_codepoints;
     size_t matched = 0;
+    uint32_t batch_cp[16];
+    lp_id batch_id[16];
+    int64_t batch_slot[16];
+    size_t nb = 0;
     for (uint32_t cp = 0; cp < LP_NCP; cp++) {
         if (!(branches & (1u << lp_tier0_shard_of(cp)))) continue;
-        lp_id id; lp_id_codepoint(cp, &id);
-        uint64_t probe = 0; int64_t slot = lp_idindex_find(x->ids, &id, &probe);
-        if (slot < 0 || (size_t)slot >= count) goto invalid;
-        x->slot_of_codepoint[cp] = (uint32_t)slot;
-        x->codepoint_of_slot[slot] = cp;
-        matched++;
+        batch_cp[nb++] = cp;
+        if (nb == 16 || cp + 1 == LP_NCP) {
+            hash_cps(batch_cp, nb, batch_id);
+            lp_idindex_find_batch(x->ids, batch_id, nb, batch_slot);
+            for (size_t j = 0; j < nb; j++) {
+                int64_t slot = batch_slot[j];
+                if (slot < 0 || (size_t)slot >= count) goto invalid;
+                __builtin_prefetch(x->codepoint_of_slot + slot, 1, 0);
+            }
+            for (size_t j = 0; j < nb; j++) {
+                int64_t slot = batch_slot[j];
+                x->slot_of_codepoint[batch_cp[j]] = (uint32_t)slot;
+                x->codepoint_of_slot[slot] = batch_cp[j];
+                matched++;
+            }
+            nb = 0;
+        }
+    }
+    if (nb) {
+        hash_cps(batch_cp, nb, batch_id);
+        lp_idindex_find_batch(x->ids, batch_id, nb, batch_slot);
+        for (size_t j = 0; j < nb; j++) {
+            int64_t slot = batch_slot[j];
+            if (slot < 0 || (size_t)slot >= count) goto invalid;
+            x->slot_of_codepoint[batch_cp[j]] = (uint32_t)slot;
+            x->codepoint_of_slot[slot] = batch_cp[j];
+            matched++;
+        }
     }
     if (matched != count) goto invalid;
     free(ranks);

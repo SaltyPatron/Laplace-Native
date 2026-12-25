@@ -50,10 +50,16 @@ void lp_half_chord_avx2(const double u[4], const double *pts, size_t i0, size_t 
 
 /* The standard BLAKE3 hash of an input, its first 16 bytes (identity.c). */
 void lp_hash16(const void *in, size_t len, lp_id *out);
+void lp_hash_codepoints_scalar(const uint32_t *cps, size_t n, lp_id *out);
+void lp_hash_codepoints_avx2(const uint32_t *cps, size_t n, lp_id *out);
+void lp_idindex_prefetch(const lp_idindex *x, const lp_id *id);
+void lp_idindex_find_batch(const lp_idindex *x, const lp_id *ids, size_t n, int64_t *out);
 
-/* Hilbert bit interleave: bit b of axis i goes to bit 4b + (3 - i). */
+/* Hilbert bit interleave and batched 4D Hilbert encoding. */
 uint64_t lp_hilbert4_interleave_scalar(const uint64_t X[4]);
 uint64_t lp_hilbert4_interleave_bmi2(const uint64_t X[4]);
+void lp_hilbert4_batch_scalar(const lp_coord *coords, size_t n, uint64_t *out);
+void lp_hilbert4_batch_avx2(const lp_coord *coords, size_t n, uint64_t *out);
 
 /* The kernels this process runs: every variant is compiled in, and the set is chosen once, from what the CPU has and
  * what LAPLACE_ISA allows (cpu.c). Every caller takes its kernel from here. */
@@ -62,6 +68,8 @@ typedef void     (*lp_row_fn)(const double *, const double *, const double *, co
 typedef uint64_t (*lp_interleave_fn)(const uint64_t[4]);
 typedef void     (*lp_half_chord_fn)(const double *, const double *, size_t, size_t, double *);
 typedef void     (*lp_u16_f32_fn)(const uint16_t *, size_t, float *);
+typedef void     (*lp_hash_cp_fn)(const uint32_t *, size_t, lp_id *);
+typedef void     (*lp_hilbert4_batch_fn)(const lp_coord *, size_t, uint64_t *);
 typedef struct {
     lp_scan_fn scan;
     lp_row_fn row_d2;
@@ -69,6 +77,8 @@ typedef struct {
     lp_half_chord_fn half_chord;
     lp_u16_f32_fn f16_to_f32;
     lp_u16_f32_fn bf16_to_f32;
+    lp_hash_cp_fn hash_codepoints;
+    lp_hilbert4_batch_fn hilbert4_batch;
 } lp_kernel_set;
 const lp_kernel_set *lp_kernels(void);
 
@@ -93,6 +103,9 @@ static inline int64_t lp_div128(__int128 s, uint64_t n){
 
 /* A string map that lasts as long as the process (a perf-cache's keys): the C library's memory, never working memory. */
 lp_strmap *lp_strmap_lasting(size_t value_bytes);
+void lp_strmap_reserve(lp_strmap *m, size_t entries, size_t pool_bytes);
+void lp_strmap_prefetch(const lp_strmap *m, uint64_t h);
+size_t lp_strmap_put_hashed(lp_strmap *m, const void *k, size_t len, uint64_t h, bool *fresh);
 /* A perf-cache opened once per path for the life of the process: open runs the first time a path is asked for, and
  * every later caller shares what it made; a failure is not kept, so a cache generated later is found. */
 const void *lp_cached(const char *kind, const char *path, const void *(*open)(const char *path));

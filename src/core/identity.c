@@ -27,6 +27,10 @@ void lp_id_codepoint(uint32_t cp, lp_id *out){
     lp_hash16(u, n, out);
 }
 
+void lp_hash_codepoints_scalar(const uint32_t *cps, size_t n, lp_id *out){
+    for (size_t i = 0; i < n; i++) lp_id_codepoint(cps[i], out + i);
+}
+
 void lp_id_compose(const lp_id *ch, size_t n, lp_id *out){
     if (n == 1) { *out = ch[0]; return; }
     lp_hash16(ch, 16 * n, out);                           /* lp_id is exactly 16 bytes, so the children are contiguous */

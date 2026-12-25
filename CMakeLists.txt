@@ -65,7 +65,7 @@ set(LP_SOURCES src/core/platform.c src/core/mem.c src/core/map.c src/core/wire.c
                src/codecs/tier0.c src/codecs/tier0_map.c src/geom/geom4d.c src/geom/s3.c src/geom/pull.c
                src/text/highway.c src/core/perfcache.c src/consensus/trust.c src/core/dot.c src/core/realize.c
                src/core/bench.c src/codecs/json.c src/text/decimal.c src/codecs/tensor.c src/codecs/tensor_formats.c src/core/envelope.c)
-set(LP_ISA_V3_SOURCES src/isa/scan_avx2.c src/isa/row_avx2.c src/isa/s3_avx2.c src/isa/hilbert_bmi2.c src/isa/dot_avx2.c src/isa/tensor_avx2.c)
+set(LP_ISA_V3_SOURCES src/isa/scan_avx2.c src/isa/row_avx2.c src/isa/s3_avx2.c src/isa/hilbert_bmi2.c src/isa/dot_avx2.c src/isa/tensor_avx2.c src/isa/blake3_cp_avx2.c)
 set(LP_ISA_V4_SOURCES src/isa/scan_avx512.c src/isa/row_avx512.c src/isa/dot_avx512.c)
 set(LP_ISA_SOURCES ${LP_ISA_V3_SOURCES} ${LP_ISA_V4_SOURCES} src/isa/dot_avxvnni.c src/isa/dot_avx512vnni.c)
 set_source_files_properties(${LP_ISA_V3_SOURCES} PROPERTIES COMPILE_OPTIONS "${LP_ISA_V3}")

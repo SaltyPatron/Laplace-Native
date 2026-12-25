@@ -89,6 +89,10 @@ uint64_t lp_hilbert4(const lp_coord *c){
     return lp_hilbert4_grid(g);
 }
 
+void lp_hilbert4_batch_scalar(const lp_coord *coords, size_t n, uint64_t *out){
+    for (size_t i = 0; i < n; i++) out[i] = lp_hilbert4(coords + i);
+}
+
 /* Skilling's transpose-to-axes: hilbert_transpose's inverse. */
 static inline void hilbert_axes(uint64_t X[4]){
     uint64_t t = X[3] >> 1;

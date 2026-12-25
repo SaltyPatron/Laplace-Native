@@ -232,27 +232,116 @@ static size_t key_bytes(const char *space,const char *text,char out[1032]){
     memcpy(out,space,ns); out[ns]='\t'; memcpy(out+ns+1,text,nt);
     return ns+1+nt;
 }
-typedef struct { lp_highway *h; bool references,bad; } KeyReading;
-static void key_line(void *ctx, char **f, int n){
-    KeyReading *r=ctx; if (r->bad) return;
-    if (n!=3 && !(r->references && n==4)) { r->bad=true; return; }
-    const char *target=n==4 ? f[2] : f[0], *ordinal=n==4 ? f[3] : f[2];
-    uint32_t li=0; while (li<r->h->nlists && strcmp(r->h->list[li].name,target)) li++;
-    uint64_t slot;
-    if (li==r->h->nlists || !number(ordinal,UINT32_MAX,&slot) || slot>=r->h->list[li].count) { r->bad=true; return; }
-    Highway *mapped=(Highway *)r->h;
-    if (!mapped->list_active[li]) return;
-    char key[1032]; size_t len=key_bytes(f[0],f[1],key);
-    if (!len) { r->bad=true; return; }
-    uint32_t at=r->h->list[li].first+(uint32_t)slot;
-    if (r->h->rec[at].pad==LP_HIGHWAY_RETIRED) { r->bad=true; return; }
-    bool fresh; KeyTarget *value=lp_strmap_get(r->h->keys,key,len,&fresh);
-    if (fresh) { *value=(KeyTarget){at,0}; return; }
-    for (const KeyTarget *target=value; target; target=target->more ? mapped->extra_keys.v+target->more-1 : NULL)
-        if (lp_id_eq(&r->h->rec[target->at].id,&r->h->rec[at].id)) return;
-    if (n!=4 || mapped->extra_keys.n>=UINT32_MAX-1) { r->bad=true; return; }
-    KeyTarget extra={at,value->more};
-    lp_push(&mapped->extra_keys,extra); value->more=(uint32_t)mapped->extra_keys.n;
+static bool number_n(const char *text, size_t len, uint64_t limit, uint64_t *out){
+    if (!text || !len) return false;
+    uint64_t n = 0;
+    for (size_t i = 0; i < len; i++) {
+        char c = text[i];
+        if (c < '0' || c > '9') return false;
+        unsigned digit = (unsigned)(c - '0');
+        if (digit > limit || n > (limit - digit) / 10) return false;
+        n = 10 * n + digit;
+    }
+    *out = n; return true;
+}
+typedef struct {
+    char key[1032];
+    size_t klen;
+    uint64_t hash;
+    uint32_t at;
+    int nf;
+} KeyBatchItem;
+
+static bool keys_flush(Highway *mapped, const KeyBatchItem *items, size_t nb){
+    lp_highway *h = &mapped->public;
+    for (size_t j = 0; j < nb; j++) lp_strmap_prefetch(h->keys, items[j].hash);
+    for (size_t j = 0; j < nb; j++) {
+        bool fresh = false;
+        size_t idx = lp_strmap_put_hashed(h->keys, items[j].key, items[j].klen, items[j].hash, &fresh);
+        KeyTarget *value = lp_strmap_at(h->keys, idx);
+        uint32_t at = items[j].at;
+        if (fresh) {
+            *value = (KeyTarget){ at, 0 };
+        } else {
+            bool dup = false;
+            for (const KeyTarget *kt = value; kt; kt = kt->more ? mapped->extra_keys.v + kt->more - 1 : NULL)
+                if (lp_id_eq(&h->rec[kt->at].id, &h->rec[at].id)) { dup = true; break; }
+            if (!dup) {
+                if (items[j].nf != 4 || mapped->extra_keys.n >= UINT32_MAX - 1) return false;
+                KeyTarget extra = { at, value->more };
+                lp_push(&mapped->extra_keys, extra);
+                value->more = (uint32_t)mapped->extra_keys.n;
+            }
+        }
+    }
+    return true;
+}
+
+static bool keys_read(Highway *mapped, const char *bytes, size_t size, bool references){
+    if (!size) return true;
+    if (bytes[size - 1] != '\n' || memchr(bytes, 0, size)) return false;
+    lp_highway *h = &mapped->public;
+    size_t est_entries = size / 32 + 64;
+    lp_strmap_reserve(h->keys, est_entries, size);
+    const char *p = bytes, *end = bytes + size;
+    uint32_t last_li = UINT32_MAX;
+    size_t last_tlen = 0;
+    const char *last_tname = NULL;
+    KeyBatchItem batch[16];
+    size_t nb = 0;
+    while (p < end) {
+        const char *nl = memchr(p, '\n', (size_t)(end - p));
+        if (!nl) return false;
+        const char *le = (nl > p && nl[-1] == '\r') ? nl - 1 : nl;
+        if (le > p && *p != '#') {
+            const char *f[4]; size_t fl[4]; int nf = 0;
+            const char *cur = p;
+            for (;;) {
+                const char *tab = memchr(cur, '\t', (size_t)(le - cur));
+                if (!tab) { f[nf] = cur; fl[nf] = (size_t)(le - cur); nf++; break; }
+                f[nf] = cur; fl[nf] = (size_t)(tab - cur); nf++;
+                if (nf == 4) return false;
+                cur = tab + 1;
+            }
+            if (nf != 3 && !(references && nf == 4)) return false;
+            const char *target = nf == 4 ? f[2] : f[0]; size_t tlen = nf == 4 ? fl[2] : fl[0];
+            const char *ord_s  = nf == 4 ? f[3] : f[2]; size_t olen = nf == 4 ? fl[3] : fl[2];
+            uint32_t li = UINT32_MAX;
+            if (last_tname && tlen == last_tlen && !memcmp(target, last_tname, tlen)) {
+                li = last_li;
+            } else {
+                const uint32_t *found = lp_strmap_lookup(mapped->lists, target, tlen);
+                if (found && strlen(h->list[*found].name) == tlen && !memcmp(h->list[*found].name, target, tlen)) {
+                    li = *found;
+                } else {
+                    for (uint32_t k = 0; k < h->nlists; k++)
+                        if (strlen(h->list[k].name) == tlen && !memcmp(h->list[k].name, target, tlen)) { li = k; break; }
+                }
+                if (li < h->nlists) { last_li = li; last_tname = h->list[li].name; last_tlen = tlen; }
+            }
+            uint64_t slot = 0;
+            if (li >= h->nlists || !number_n(ord_s, olen, UINT32_MAX, &slot) || slot >= h->list[li].count) return false;
+            if (mapped->list_active[li]) {
+                size_t ns = fl[0], nt = fl[1];
+                if (!ns || !nt || ns >= sizeof(((lp_list *)0)->name) || nt > 1000) return false;
+                uint32_t at = h->list[li].first + (uint32_t)slot;
+                if (h->rec[at].pad == LP_HIGHWAY_RETIRED) return false;
+                KeyBatchItem *it = batch + nb++;
+                memcpy(it->key, f[0], ns); it->key[ns] = '\t'; memcpy(it->key + ns + 1, f[1], nt);
+                it->klen = ns + 1 + nt;
+                it->hash = lp_hash_bytes(it->key, it->klen);
+                it->at = at;
+                it->nf = nf;
+                if (nb == 16) {
+                    if (!keys_flush(mapped, batch, nb)) return false;
+                    nb = 0;
+                }
+            }
+        }
+        p = nl + 1;
+    }
+    if (nb && !keys_flush(mapped, batch, nb)) return false;
+    return true;
 }
 static bool identifiers_read(Highway *mapped,const uint8_t *bytes,size_t size,size_t count){
     const uint8_t *at=bytes,*end=bytes+size; size_t nparts=0,label_bytes=0;
@@ -379,8 +468,8 @@ static const void *highway_open(const char *spec){
         }
         ok=ok && covered==ne;
         if (ok) {
-            h->keys=lp_strmap_lasting(sizeof(KeyTarget)); KeyReading r={.h=h,.references=references};
-            ok=lines(layout+nl,(size_t)nk,references ? 4 : 3,key_line,&r) && !r.bad;
+            h->keys=lp_strmap_lasting(sizeof(KeyTarget));
+            ok=keys_read(mapped,layout+nl,(size_t)nk,references);
         }
         if (ok) ok=identifiers_read(mapped,(const uint8_t *)(layout+nl+nk),(size_t)ni,(size_t)nr);
         if (ok) { h->by_id=lp_idindex_build(h->rec,h->nrec,sizeof *h->rec); ok=h->by_id!=NULL; }
