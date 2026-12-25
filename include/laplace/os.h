@@ -181,6 +181,7 @@ typedef struct {
 
     int  explicit_config;         /* 1 when loaded via --config / LAPLACE_CONFIG */
     char journal_database[64];    /* app database on the selected substrate server */
+    char journal_conninfo[1024];  /* explicit libpq conninfo for application journal database */
 } os_config_t;
 
 /* Load/reload process configuration. When explicit_path is non-NULL/non-empty, missing or malformed

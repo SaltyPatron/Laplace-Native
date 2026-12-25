@@ -190,7 +190,8 @@ static bool load_modular_installation(const char *path, const lp_json *client_js
     const char *release = lp_json_get_str(j, LP_JSON_ROOT, "release", NULL);
     const char *ucd = lp_json_get_str(j, LP_JSON_ROOT, "ucd", NULL);
     const char *bind = lp_json_get_str(j, LP_JSON_ROOT, "bind", NULL);
-    const char *ingest_runs = lp_json_get_str(j, LP_JSON_ROOT, "ingest_runs", NULL);
+    const char *journal_db = lp_json_get_str(j, LP_JSON_ROOT, "journal_database", NULL);
+    const char *journal_conn = lp_json_get_str(j, LP_JSON_ROOT, "journal_connection", NULL);
     const char *token_file = lp_json_get_str(j, LP_JSON_ROOT, "token_file", NULL);
     int64_t port = 5432, threads = 0, batch_mb = 0, http_port = 0;
     lp_json_get_i64(j, LP_JSON_ROOT, "port", &port);
@@ -206,7 +207,8 @@ static bool load_modular_installation(const char *path, const lp_json *client_js
     if (ucd) lp_oscfg_copy_path(c->ucd, sizeof c->ucd, ucd);
     if (bind) lp_oscfg_copy_str(c->mcp_host, sizeof c->mcp_host, bind);
     if (http_port > 0) c->mcp_port = (int)http_port;
-    if (ingest_runs) lp_oscfg_copy_path(c->mcp_ingest_runs, sizeof c->mcp_ingest_runs, ingest_runs);
+    if (journal_db && *journal_db) lp_oscfg_copy_str(c->journal_database, sizeof c->journal_database, journal_db);
+    if (journal_conn && *journal_conn) lp_oscfg_copy_str(c->journal_conninfo, sizeof c->journal_conninfo, journal_conn);
     if (!client_json && explicit_src && token_file && *token_file) {
         lp_oscfg_copy_path(c->mcp_token_file, sizeof c->mcp_token_file, token_file);
         c->mcp_token_explicit = 1;
@@ -280,6 +282,14 @@ static bool load_modular_installation(const char *path, const lp_json *client_js
                 return lp_oscfg_cfg_err(err, err_cap, "Invalid operator journal database name");
             }
             lp_oscfg_copy_str(c->journal_database, sizeof c->journal_database, journal);
+        }
+        const char *jconn = lp_json_get_str(cli, cli_obj, "journal_connection", NULL);
+        if (jconn) {
+            if (!*jconn || strlen(jconn) >= sizeof c->journal_conninfo) {
+                lp_json_free(j); free(txt);
+                return lp_oscfg_cfg_err(err, err_cap, "Invalid operator journal connection string");
+            }
+            lp_oscfg_copy_str(c->journal_conninfo, sizeof c->journal_conninfo, jconn);
         }
         const char *data = lp_json_get_str(cli, cli_obj, "data", NULL);
         const char *src = lp_json_get_str(cli, cli_obj, "source", NULL);

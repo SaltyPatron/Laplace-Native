@@ -630,8 +630,7 @@ static bool os_config_init_locked(const char *explicit_path, const char *profile
         apply_env_u64(&mp, "LAPLACE_MCP_PORT", is_explicit && next.mcp_port > 0);
         if (mp > 0 && mp <= 65535) next.mcp_port = (int)mp;
     }
-    apply_env_str(next.mcp_ingest_logs, sizeof next.mcp_ingest_logs, "LAPLACE_INGEST_LOGS", true, is_explicit);
-    apply_env_str(next.mcp_ingest_runs, sizeof next.mcp_ingest_runs, "LAPLACE_INGEST_RUNS", true, is_explicit);
+    apply_env_str(next.journal_conninfo, sizeof next.journal_conninfo, "LAPLACE_JOURNAL_CONNINFO", false, is_explicit);
     apply_env_str(next.code_source, sizeof next.code_source, "LAPLACE_CODE_SOURCE", false, is_explicit);
     apply_env_str(next.code_ingest, sizeof next.code_ingest, "LAPLACE_CODE_INGEST", true, is_explicit);
     apply_env_flag(&next.code_bridge, "LAPLACE_CODE_BRIDGE", is_explicit && (pinned_mask & PIN_CODE_BRIDGE));
@@ -707,6 +706,7 @@ const char *os_config_var(const char *name) {
     else if (!strcmp(name, "LAPLACE_HIGHWAY")) slot = c->highway;
     else if (!strcmp(name, "LAPLACE_CONNINFO")) slot = c->conninfo;
     else if (!strcmp(name, "LAPLACE_INGEST_APP_DATABASE")) slot = c->journal_database;
+    else if (!strcmp(name, "LAPLACE_JOURNAL_CONNINFO")) slot = c->journal_conninfo;
 
     if (c->explicit_config && slot && *slot) return slot;
     const char *env = getenv(name);
