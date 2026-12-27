@@ -396,5 +396,141 @@ int main(void){
         CHECK(lp_claim_verdict(1505.0, 200.0, 2) == LP_VERDICT_CONTESTED, "verdict contested");
         CHECK(lp_claim_verdict(1420.0, 220.0, 1) == LP_VERDICT_REFUTED, "verdict refuted");
     }
+
+    /* Slot-rivalry Glicko-2 evaluation: prominence vs functional exclusive slots. */
+    {
+        lp_id c1 = {{0x10}}, c2 = {{0x20}}, c3 = {{0x30}};
+        /* 1. Single-claim / LP_RIVALRY_NONE bit-identity with lp_series_evaluate */
+        lp_series_entry e_solo[2] = { observation('a', 42, 42, 0.85), observation('b', 5, 5, 0.70) };
+        lp_rivalry_claim rc_solo = { .claim = c1, .first = 0, .count = 2 };
+        lp_standing st_ref = {0}, st_riv = {0};
+        lp_series_information info_ref[2], info_riv[2];
+        size_t n_ref = 0, offs_riv[2] = {0};
+        lp_rating stock = lp_rating_stock();
+        CHECK(lp_series_evaluate(&stock, e_solo, 2, &st_ref, info_ref, 2, &n_ref), "solo ref");
+        CHECK(lp_series_rivalry(&stock, LP_RIVALRY_EXCLUSIVE, &rc_solo, 1, e_solo, 2,
+                                &st_riv, info_riv, 2, offs_riv), "solo rivalry");
+        CHECK(standing_equal(&st_ref, &st_riv) && offs_riv[1] == n_ref &&
+              !memcmp(info_ref, info_riv, n_ref * sizeof(lp_series_information)),
+              "uncontested 1-claim slot is bit-identical to lp_series_evaluate");
+
+        /* 2. Prominence rivalry (e.g. [\"dog\", \"eng\", *]): dominant sense vs minor sense both stay > 1500
+         *    while separating cleanly, and Fisher attribution covers only direct attesting roots. */
+        lp_series_entry e_prom[4] = {
+            observation('a', 1, 1, 0.85),   /* c1: OEWN */
+            observation('b', 42, 42, 0.85), /* c1: cntlist */
+            observation('c', 12, 12, 0.70), /* c1: ConceptNet */
+            observation('a', 1, 1, 0.85)    /* c2: OEWN only (minor sense 'andiron') */
+        };
+        lp_rivalry_claim rc_prom[2] = {
+            { .claim = c1, .first = 0, .count = 3 },
+            { .claim = c2, .first = 3, .count = 1 }
+        };
+        lp_standing st_prom[2] = {{0}};
+        lp_series_information info_prom[4];
+        size_t offs_prom[3] = {0};
+        CHECK(lp_series_rivalry(&stock, LP_RIVALRY_PROMINENCE, rc_prom, 2, e_prom, 4,
+                                st_prom, info_prom, 4, offs_prom), "prominence rivalry solves");
+        CHECK(lp_claim_verdict(st_prom[0].rating, st_prom[0].deviation, st_prom[0].matches) == LP_VERDICT_CONFIRMED &&
+              st_prom[0].rating > 1750.0 && st_prom[1].rating > LP_GLICKO_RATING &&
+              lp_claim_verdict(st_prom[1].rating, st_prom[1].deviation, st_prom[1].matches) != LP_VERDICT_REFUTED &&
+              st_prom[0].rating - st_prom[1].rating > 240.0 &&
+              st_prom[0].matches == 55 && st_prom[1].matches == 1,
+              "prominence confirms dominant (%.2f) and keeps minor (%.2f > 1500) unrefuted while preserving direct matches",
+              st_prom[0].rating, st_prom[1].rating);
+        CHECK(offs_prom[0] == 0 && offs_prom[1] == 3 && offs_prom[2] == 4,
+              "only direct attesting roots receive Fisher attribution (%zu, %zu)",
+              offs_prom[1], offs_prom[2] - offs_prom[1]);
+
+        /* Reversed claim order must produce bit-identical standings. */
+        lp_rivalry_claim rc_prom_rev[2] = { rc_prom[1], rc_prom[0] };
+        lp_standing st_prom_rev[2] = {{0}};
+        CHECK(lp_series_rivalry(&stock, LP_RIVALRY_PROMINENCE, rc_prom_rev, 2, e_prom, 4,
+                                st_prom_rev, NULL, 0, NULL) &&
+              standing_equal(&st_prom[0], &st_prom_rev[1]) &&
+              standing_equal(&st_prom[1], &st_prom_rev[0]),
+              "prominence rivalry is bit-identical across claim permutations");
+
+        /* 3. Exclusive functional rivalry (e.g. [France, capital, Paris] vs [France, capital, Lyon]):
+         *    4 curated witnesses on Paris refute 1 noisy witness on Lyon; 1v1 tie is CONTESTED (1500.0). */
+        lp_series_entry e_excl[5] = {
+            observation('a', 3, 3, 0.85),
+            observation('b', 3, 3, 0.85),
+            observation('c', 2, 2, 0.70),
+            observation('d', 2, 2, 0.70),
+            observation('z', 1, 1, 0.60)
+        };
+        lp_rivalry_claim rc_excl[2] = {
+            { .claim = c1, .first = 0, .count = 4 },
+            { .claim = c2, .first = 4, .count = 1 }
+        };
+        lp_standing st_excl[2] = {{0}};
+        CHECK(lp_series_rivalry(&stock, LP_RIVALRY_EXCLUSIVE, rc_excl, 2, e_excl, 5,
+                                st_excl, NULL, 0, NULL), "exclusive rivalry solves");
+        CHECK(fabs(st_excl[0].rating + st_excl[1].rating - 2.0 * LP_GLICKO_RATING) < 1e-8 &&
+              lp_claim_verdict(st_excl[0].rating, st_excl[0].deviation, st_excl[0].matches) == LP_VERDICT_CONFIRMED &&
+              lp_claim_verdict(st_excl[1].rating, st_excl[1].deviation, st_excl[1].matches) == LP_VERDICT_REFUTED,
+              "4 curated roots confirm winner (%.2f/RD=%.2f) and refute 1-root rival (%.2f/RD=%.2f) symmetrically",
+              st_excl[0].rating, st_excl[0].deviation, st_excl[1].rating, st_excl[1].deviation);
+
+        /* Balanced 1v1 dispute between equal-trust roots settles at exact 1500 CONTESTED. */
+        lp_series_entry e_tie[2] = { observation('a', 5, 5, 0.85), observation('b', 5, 5, 0.85) };
+        lp_rivalry_claim rc_tie[2] = {
+            { .claim = c1, .first = 0, .count = 1 },
+            { .claim = c3, .first = 1, .count = 1 }
+        };
+        lp_standing st_tie[2] = {{0}};
+        CHECK(lp_series_rivalry(&stock, LP_RIVALRY_EXCLUSIVE, rc_tie, 2, e_tie, 2,
+                                st_tie, NULL, 0, NULL) &&
+              fabs(st_tie[0].rating - LP_GLICKO_RATING) < 1e-9 &&
+              fabs(st_tie[1].rating - LP_GLICKO_RATING) < 1e-9 &&
+              lp_claim_verdict(st_tie[0].rating, st_tie[0].deviation, st_tie[0].matches) == LP_VERDICT_CONTESTED,
+              "balanced 1v1 exclusive rivalry settles at 1500 CONTESTED (%.6f, %.6f)",
+              st_tie[0].rating, st_tie[1].rating);
+
+        /* Single low-trust source spamming 1,000,000 rival games cannot overturn 3 curated sources. */
+        lp_series_entry e_spam[4] = {
+            observation('a', 10, 10, 0.85),
+            observation('b', 10, 10, 0.85),
+            observation('c', 10, 10, 0.85),
+            observation('z', 1000000, 1000000, 0.05)
+        };
+        lp_rivalry_claim rc_spam[2] = {
+            { .claim = c1, .first = 0, .count = 3 },
+            { .claim = c2, .first = 3, .count = 1 }
+        };
+        lp_standing st_spam[2] = {{0}};
+        CHECK(lp_series_rivalry(&stock, LP_RIVALRY_EXCLUSIVE, rc_spam, 2, e_spam, 4,
+                                st_spam, NULL, 0, NULL) &&
+              st_spam[0].rating > 1850.0 && st_spam[1].rating < 1150.0,
+              "per-root 1/omega^2 saturation blocks million-game low-trust rival spam (%.2f vs %.2f)",
+              st_spam[0].rating, st_spam[1].rating);
+
+        /* 4. Pairwise 4-way taxonomic competition (synonym side=1, antonym side=2, X<Y side=3, Y<X side=4):
+         *    Allied converse claims [dog, hypernym, mammal] and [mammal, hyponym, dog] share side=3 and never
+         *    penalize each other, while jointly refuting noisy [dog, antonym, mammal] (side=2) and cyclic
+         *    [mammal, hypernym, dog] (side=4). */
+        lp_id c4 = {{0x40}};
+        lp_series_entry e_tax[4] = {
+            observation('a', 3, 3, 0.85), /* c1: [dog, hypernym, mammal] (side 3) */
+            observation('b', 3, 3, 0.85), /* c2: [mammal, hyponym, dog]  (side 3 ally!) */
+            observation('x', 1, 1, 0.60), /* c3: [dog, antonym, mammal]  (side 2 rival) */
+            observation('y', 1, 1, 0.60)  /* c4: [mammal, hypernym, dog] (side 4 cyclic rival) */
+        };
+        lp_rivalry_claim rc_tax[4] = {
+            { .claim = c1, .first = 0, .count = 1, .side = 3 },
+            { .claim = c2, .first = 1, .count = 1, .side = 3 },
+            { .claim = c3, .first = 2, .count = 1, .side = 2 },
+            { .claim = c4, .first = 3, .count = 1, .side = 4 }
+        };
+        lp_standing st_tax[4] = {{0}};
+        CHECK(lp_series_rivalry(&stock, LP_RIVALRY_EXCLUSIVE, rc_tax, 4, e_tax, 4,
+                                st_tax, NULL, 0, NULL), "4-way taxonomic rivalry solves");
+        CHECK(st_tax[0].rating > 1650.0 && standing_equal(&st_tax[0], &st_tax[1]) &&
+              lp_claim_verdict(st_tax[2].rating, st_tax[2].deviation, st_tax[2].matches) == LP_VERDICT_REFUTED &&
+              lp_claim_verdict(st_tax[3].rating, st_tax[3].deviation, st_tax[3].matches) == LP_VERDICT_REFUTED,
+              "converse hypernym/hyponym allies stand at %.2f while refuting antonym (%.2f) and cycle (%.2f)",
+              st_tax[0].rating, st_tax[2].rating, st_tax[3].rating);
+    }
     DONE("consensus");
 }

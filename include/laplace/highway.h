@@ -33,6 +33,27 @@ LP_API uint32_t lp_highway_parse_branches(const char *spec);
 LP_API const lp_highway *lp_highway_map_branches(const char *path, uint32_t branches);
 LP_API uint32_t lp_highway_active_branches(const lp_highway *highway);
 
+/* Canonical semantic & structural authority strata across governed highway lists:
+ *   INTERLINGUAL (1): CILI `ili` + ISO 639 `language` — universal cross-lingual / standards spine
+ *   FRAME        (2): `pbroleset`, `vnclass`, `fnframe`, `vaframe`, `fnfe`, `fnlu` — predicate-argument event/role spine
+ *   SYNSET       (3): `Synset` — language-specific lexicalized concept spine
+ *   LEXICAL_BANK (4): `upos`, `lexfile`, `wnframe`, `math_*`, `chess_*` — intrinsic entity/domain feature banks
+ *   SYNTAX_ROLE  (5): `deprel`, `vnrole` — occurrence/clause binding operators (internal banks)
+ *   LEGACY_TAG   (6): `brown`, `ptb`, `wordnet-pos`, `webster-pos`, `wnsentence`, `kind` — crosswalk-only / template lists */
+typedef enum {
+    LP_STRATUM_UNCLASSIFIED = 0,
+    LP_STRATUM_INTERLINGUAL = 1,
+    LP_STRATUM_FRAME        = 2,
+    LP_STRATUM_SYNSET       = 3,
+    LP_STRATUM_LEXICAL_BANK = 4,
+    LP_STRATUM_SYNTAX_ROLE  = 5,
+    LP_STRATUM_LEGACY_TAG   = 6
+} lp_highway_stratum;
+
+LP_API int32_t lp_highway_list_stratum(const char *list_name);
+LP_API int32_t lp_highway_id_stratum(const lp_highway *highway, const lp_id *id);
+LP_API double  lp_highway_stratum_weight(int32_t stratum);
+
 /* Versioned, checksummed, single-file cache. All descriptors, textual lookup
  * keys, identifier bytes and crosswalk edges travel with the mapped records.
  * layout/keys are tab-separated descriptor rows, parsed only at map time.

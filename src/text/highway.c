@@ -30,6 +30,40 @@ lp_highway_shard lp_highway_list_shard(const char *list_name){
     return LP_HIGHWAY_SHARD_FRAMES;
 }
 
+int32_t lp_highway_list_stratum(const char *list_name){
+    if (!list_name || !*list_name) return LP_STRATUM_UNCLASSIFIED;
+    if (!strcmp(list_name, "ili") || !strcmp(list_name, "language"))
+        return LP_STRATUM_INTERLINGUAL;
+    if (!strcmp(list_name, "pbroleset") || !strcmp(list_name, "vnclass")
+        || !strcmp(list_name, "fnframe") || !strcmp(list_name, "vaframe")
+        || !strcmp(list_name, "fnfe") || !strcmp(list_name, "fnlu"))
+        return LP_STRATUM_FRAME;
+    if (!strcmp(list_name, "Synset"))
+        return LP_STRATUM_SYNSET;
+    if (!strcmp(list_name, "deprel") || !strcmp(list_name, "vnrole"))
+        return LP_STRATUM_SYNTAX_ROLE;
+    if (!strcmp(list_name, "brown") || !strcmp(list_name, "ptb")
+        || !strcmp(list_name, "wordnet-pos") || !strcmp(list_name, "webster-pos")
+        || !strcmp(list_name, "wnsentence") || !strcmp(list_name, "kind"))
+        return LP_STRATUM_LEGACY_TAG;
+    if (!strcmp(list_name, "upos") || !strcmp(list_name, "lexfile") || !strcmp(list_name, "wnframe")
+        || !strncmp(list_name, "math_", 5) || !strncmp(list_name, "chess_", 6))
+        return LP_STRATUM_LEXICAL_BANK;
+    return LP_STRATUM_UNCLASSIFIED;
+}
+
+double lp_highway_stratum_weight(int32_t stratum){
+    switch (stratum) {
+        case LP_STRATUM_INTERLINGUAL: return 1.00;
+        case LP_STRATUM_FRAME:        return 0.96;
+        case LP_STRATUM_SYNSET:       return 0.93;
+        case LP_STRATUM_LEXICAL_BANK: return 0.88;
+        case LP_STRATUM_SYNTAX_ROLE:  return 0.25;
+        case LP_STRATUM_LEGACY_TAG:   return 0.15;
+        default:                      return 0.85;
+    }
+}
+
 static bool hw_token_eq(const char *s, size_t n, const char *lit){
     size_t m = strlen(lit);
     if (n != m) return false;
@@ -553,6 +587,27 @@ const lp_tier0_record *lp_highway_find(const lp_highway *h, const lp_id *id){
     return NULL;
 }
 bool lp_highway_contains(const lp_highway *h, const lp_id *id){ return lp_highway_find(h,id)!=NULL; }
+
+int32_t lp_highway_id_stratum(const lp_highway *h, const lp_id *id){
+    if (!h || !id || !h->by_id) return LP_STRATUM_UNCLASSIFIED;
+    const Highway *mapped = (const Highway *)h;
+    uint64_t probe = 0;
+    int32_t best = LP_STRATUM_UNCLASSIFIED;
+    for (int64_t at; (at = lp_idindex_find(h->by_id, id, &probe)) >= 0; ) {
+        if (h->rec[at].pad == LP_HIGHWAY_RETIRED) continue;
+        for (size_t i = 0; i < h->nlists; i++) {
+            if ((size_t)h->list[i].first <= (size_t)at &&
+                (size_t)at < (size_t)h->list[i].first + h->list[i].count) {
+                if (mapped->branches != LP_HIGHWAY_BRANCH_ALL && !mapped->list_active[i]) break;
+                int32_t s = lp_highway_list_stratum(h->list[i].name);
+                if (s != LP_STRATUM_UNCLASSIFIED && (best == LP_STRATUM_UNCLASSIFIED || s < best))
+                    best = s;
+                break;
+            }
+        }
+    }
+    return best;
+}
 
 const lp_list *lp_highway_list(const lp_highway *h, const char *name){
     if (!h || !name) return NULL;

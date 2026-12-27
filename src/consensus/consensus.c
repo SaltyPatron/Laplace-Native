@@ -476,3 +476,394 @@ lp_verdict lp_claim_verdict(double rating, double deviation, uint64_t matches){
         return LP_VERDICT_CONFIRMED;
     return LP_VERDICT_CONTESTED;
 }
+
+typedef struct {
+    lp_id  root;
+    double games;
+    double wins;
+    double trust;
+    double witness_deviation;
+    lp_rating opponent;
+} FoldedClaimRoot;
+
+typedef struct {
+    lp_id  claim;
+    size_t orig_idx;
+    uint32_t side;
+    uint64_t direct_matches;
+    double net_surplus;
+    size_t root_first;
+    size_t root_count;
+} OrderedRivalryClaim;
+
+static int rivalry_claim_cmp(const void *a, const void *b){
+    const OrderedRivalryClaim *x = (const OrderedRivalryClaim *)a;
+    const OrderedRivalryClaim *y = (const OrderedRivalryClaim *)b;
+    int c = lp_id_cmp(&x->claim, &y->claim);
+    if (c) return c;
+    return x->orig_idx < y->orig_idx ? -1 : (x->orig_idx > y->orig_idx ? 1 : 0);
+}
+
+static bool solve_series_roots(const lp_rating *prior, SeriesRoot *roots, size_t nr,
+                               uint64_t reported_matches, lp_standing *out){
+    lp_standing result = {
+        .rating = prior->rating,
+        .deviation = prior->deviation,
+        .volatility = prior->volatility,
+        .matches = reported_matches,
+        .witnesses = (uint64_t)nr,
+        .iterations = 0
+    };
+    if (!nr) { *out = result; return true; }
+    qsort(roots, nr, sizeof *roots, root_order);
+    double mu0 = (prior->rating - LP_GLICKO_RATING) / LP_GLICKO_SCALE;
+    double phi = prior->deviation / LP_GLICKO_SCALE, phi2 = phi * phi, pp = 1.0 / phi2;
+    double lo = mu0 - 1.0, hi = mu0 + 1.0, slope, info, score;
+    unsigned k;
+    for (k = 0; k < 512; k++) {
+        if (!posterior(roots, nr, lo, mu0, pp, &slope, &info, &score)) return false;
+        if (slope >= 0) break;
+        lo = mu0 - 2.0 * (mu0 - lo);
+    }
+    if (k == 512) return false;
+    for (k = 0; k < 512; k++) {
+        if (!posterior(roots, nr, hi, mu0, pp, &slope, &info, &score)) return false;
+        if (slope <= 0) break;
+        hi = mu0 + 2.0 * (hi - mu0);
+    }
+    if (k == 512) return false;
+    double mu = mu0;
+    for (k = 0; k < 256; k++) {
+        if (!posterior(roots, nr, mu, mu0, pp, &slope, &info, &score)) return false;
+        result.iterations = k + 1 <= 64 ? k + 1 : 64;
+        if (slope == 0) break;
+        if (slope > 0) lo = mu; else hi = mu;
+        double step = slope / (pp + info);
+        double next = mu + step;
+        if (next == mu) break;
+        bool in_bracket = (next > lo && next < hi);
+        if (in_bracket && fabs(step) <= 1e-13 * (1.0 + fabs(mu))) { mu = next; break; }
+        if (!in_bracket || (k >= 16 && (k & 1u) == 1u)) next = lo + (hi - lo) * 0.5;
+        double tol = 1e-12 * (1.0 + fabs(lo) + fabs(hi));
+        if (hi - lo <= tol || next == mu || next == lo || next == hi) { mu = next; break; }
+        mu = next;
+    }
+    if (!posterior(roots, nr, mu, mu0, pp, &slope, &info, &score)) return false;
+    double sigma = prior->volatility;
+    if (info > 0) {
+        if (!series_volatility(prior->volatility, phi2, info, score, &sigma)) return false;
+    }
+    result.rating = LP_GLICKO_RATING + LP_GLICKO_SCALE * mu;
+    result.deviation = LP_GLICKO_SCALE / sqrt(1.0 / (phi2 + sigma * sigma) + (info > 0 ? info : 0.0));
+    result.volatility = sigma;
+    if (!isfinite(result.rating) || !isfinite(result.deviation) || result.deviation <= 0.0) return false;
+    *out = result;
+    return true;
+}
+
+bool lp_series_rivalry(const lp_rating *prior, int32_t mode,
+                       const lp_rivalry_claim *claims, size_t nclaims,
+                       const lp_series_entry *entries, size_t nentries,
+                       lp_standing *standings_out,
+                       lp_series_information *info_out, size_t info_cap,
+                       size_t *info_offsets){
+    lp_rating stock = lp_rating_stock();
+    const lp_rating *p = prior ? prior : &stock;
+    if (mode < LP_RIVALRY_NONE || mode > LP_RIVALRY_EXCLUSIVE) { errno = EINVAL; return false; }
+    if ((nclaims && (!claims || !standings_out)) || (nentries && !entries)
+        || (info_cap && !info_out) || (info_out && !info_offsets)
+        || !isfinite(p->rating) || !isfinite(p->deviation) || p->deviation <= 0.0
+        || !isfinite(p->volatility) || p->volatility <= 0.0) {
+        errno = EINVAL;
+        return false;
+    }
+    if (!nclaims) {
+        if (info_offsets) info_offsets[0] = 0;
+        return true;
+    }
+
+    /* Fast exact fallback when rivalry is disabled or the slot is uncontested. */
+    if (mode == LP_RIVALRY_NONE || nclaims == 1) {
+        size_t info_at = 0;
+        for (size_t i = 0; i < nclaims; i++) {
+            if (claims[i].first > nentries || claims[i].count > nentries - claims[i].first) {
+                errno = EINVAL;
+                return false;
+            }
+            const lp_series_entry *slice = claims[i].count ? (entries + claims[i].first) : NULL;
+            if (info_offsets) {
+                info_offsets[i] = info_at;
+                size_t written = 0;
+                size_t rem = info_out && info_cap > info_at ? info_cap - info_at : 0;
+                if (!series_evaluate(p, slice, claims[i].count, &standings_out[i],
+                                     info_out ? (info_out + info_at) : NULL, rem, &written)) {
+                    if (errno == ENOSPC) info_offsets[nclaims] = info_at + written;
+                    return false;
+                }
+                info_at += written;
+            } else {
+                if (!series_evaluate(p, slice, claims[i].count, &standings_out[i], NULL, 0, NULL))
+                    return false;
+            }
+        }
+        if (info_offsets) info_offsets[nclaims] = info_at;
+        return true;
+    }
+
+    /* Validate all slices and sort claims canonically by claim ID (rejecting duplicate claim IDs). */
+    OrderedRivalryClaim *ord = lp_zalloc(nclaims * sizeof *ord);
+    size_t total_slice_entries = 0;
+    for (size_t i = 0; i < nclaims; i++) {
+        if (claims[i].first > nentries || claims[i].count > nentries - claims[i].first) {
+            lp_free(ord); errno = EINVAL; return false;
+        }
+        if (claims[i].count > SIZE_MAX - total_slice_entries) {
+            lp_free(ord); errno = EOVERFLOW; return false;
+        }
+        total_slice_entries += claims[i].count;
+        ord[i].claim = claims[i].claim;
+        ord[i].orig_idx = i;
+        ord[i].side = claims[i].side;
+    }
+    qsort(ord, nclaims, sizeof *ord, rivalry_claim_cmp);
+    for (size_t i = 1; i < nclaims; i++) {
+        if (lp_id_eq(&ord[i - 1].claim, &ord[i].claim)) {
+            lp_free(ord); errno = EINVAL; return false;
+        }
+    }
+
+    FoldedClaimRoot *folded = total_slice_entries ? lp_zalloc(total_slice_entries * sizeof *folded) : NULL;
+    size_t nfolded = 0;
+    lp_idmap *all_roots = lp_idmap_sized(sizeof(size_t));
+    int failure = EINVAL;
+    bool ok = false;
+
+    for (size_t ci = 0; ci < nclaims; ci++) {
+        const lp_rivalry_claim *rc = &claims[ord[ci].orig_idx];
+        ord[ci].root_first = nfolded;
+        if (!rc->count) continue;
+        const lp_series_entry *raw = entries + rc->first;
+        for (size_t j = 0; j < rc->count; j++) {
+            const lp_series_entry *e = &raw[j];
+            if (e->games > UINT64_C(9007199254740992) || !isfinite(e->wins) || e->wins < 0.0 || e->wins > (double)e->games
+                || !isfinite(e->trust) || e->trust < 0.0 || e->trust > 1.0
+                || !isfinite(e->witness_deviation) || e->witness_deviation < 0.0
+                || !isfinite(e->opponent.rating) || !isfinite(e->opponent.deviation) || e->opponent.deviation < 0.0) {
+                failure = EINVAL; goto cleanup;
+            }
+            if (e->games > UINT64_MAX - ord[ci].direct_matches) {
+                failure = EOVERFLOW; goto cleanup;
+            }
+            ord[ci].direct_matches += e->games;
+        }
+        lp_series_entry *sorted = lp_alloc(rc->count * sizeof *sorted);
+        memcpy(sorted, raw, rc->count * sizeof *sorted);
+        qsort(sorted, rc->count, sizeof *sorted, series_order);
+        for (size_t j = 0; j < rc->count;) {
+            lp_series_entry f = sorted[j++];
+            while (j < rc->count && lp_id_eq(&f.dependence_root, &sorted[j].dependence_root)) {
+                const lp_series_entry *e = &sorted[j++];
+                if (e->opponent.rating != f.opponent.rating || e->games > UINT64_C(9007199254740992) - f.games) {
+                    lp_free(sorted); failure = EINVAL; goto cleanup;
+                }
+                f.games += e->games;
+                f.wins += e->wins;
+                f.trust = fmax(f.trust, e->trust);
+                f.witness_deviation = fmax(f.witness_deviation, e->witness_deviation);
+                f.opponent.deviation = fmax(f.opponent.deviation, e->opponent.deviation);
+            }
+            if (!f.games || f.trust == 0.0) continue;
+            folded[nfolded++] = (FoldedClaimRoot){
+                .root = f.dependence_root,
+                .games = (double)f.games,
+                .wins = f.wins,
+                .trust = f.trust,
+                .witness_deviation = f.witness_deviation,
+                .opponent = f.opponent
+            };
+            ord[ci].net_surplus += 2.0 * f.wins - (double)f.games;
+            bool fresh = false;
+            size_t *ridx = lp_idmap_get(all_roots, &f.dependence_root, &fresh);
+            if (fresh) *ridx = lp_idmap_count(all_roots) - 1;
+        }
+        lp_free(sorted);
+        ord[ci].root_count = nfolded - ord[ci].root_first;
+    }
+
+    size_t n_distinct_roots = lp_idmap_count(all_roots);
+    lp_standing *temp_standings = lp_zalloc(nclaims * sizeof *temp_standings);
+    lp_series_information *temp_info = (info_offsets && total_slice_entries)
+        ? lp_zalloc(total_slice_entries * sizeof *temp_info) : NULL;
+    size_t *orig_info_first = info_offsets ? lp_zalloc(nclaims * sizeof *orig_info_first) : NULL;
+    size_t *orig_info_count = info_offsets ? lp_zalloc(nclaims * sizeof *orig_info_count) : NULL;
+    size_t temp_info_used = 0;
+
+    typedef struct {
+        double dir_games, dir_wins, dir_trust, dir_wdev;
+        lp_rating dir_opp;
+        bool has_dir;
+        double ally_surplus, ally_trust, ally_wdev;
+        bool has_ally;
+        double riv_surplus, riv_trust, riv_wdev;
+        bool has_riv;
+    } SlotRootAcc;
+
+    SlotRootAcc *acc = n_distinct_roots ? lp_zalloc(n_distinct_roots * sizeof *acc) : NULL;
+    SeriesRoot *sroots = n_distinct_roots ? lp_zalloc(n_distinct_roots * sizeof *sroots) : NULL;
+    double *dir_fraction = n_distinct_roots ? lp_zalloc(n_distinct_roots * sizeof *dir_fraction) : NULL;
+
+    for (size_t ci = 0; ci < nclaims; ci++) {
+        const OrderedRivalryClaim *oc = &ord[ci];
+        size_t oidx = oc->orig_idx;
+        if (!oc->direct_matches) {
+            temp_standings[oidx] = (lp_standing){
+                .rating = p->rating, .deviation = p->deviation, .volatility = p->volatility,
+                .matches = 0, .witnesses = 0, .iterations = 0
+            };
+            continue;
+        }
+        if (n_distinct_roots) memset(acc, 0, n_distinct_roots * sizeof *acc);
+        for (size_t k = 0; k < oc->root_count; k++) {
+            const FoldedClaimRoot *fr = &folded[oc->root_first + k];
+            size_t *ridx = lp_idmap_lookup(all_roots, &fr->root);
+            SlotRootAcc *a = &acc[*ridx];
+            a->has_dir = true;
+            a->dir_games = fr->games;
+            a->dir_wins = fr->wins;
+            a->dir_trust = fr->trust;
+            a->dir_wdev = fr->witness_deviation;
+            a->dir_opp = fr->opponent;
+        }
+
+        bool apply_rival = (mode == LP_RIVALRY_EXCLUSIVE) ||
+                           (mode == LP_RIVALRY_PROMINENCE && oc->net_surplus > 0.0);
+        if (apply_rival) {
+            for (size_t cj = 0; cj < nclaims; cj++) {
+                if (cj == ci) continue;
+                const OrderedRivalryClaim *rj = &ord[cj];
+                bool allied = (mode == LP_RIVALRY_EXCLUSIVE && oc->side != 0 && oc->side == rj->side);
+                for (size_t k = 0; k < rj->root_count; k++) {
+                    const FoldedClaimRoot *fr = &folded[rj->root_first + k];
+                    double surp = 2.0 * fr->wins - fr->games;
+                    if (!(surp > 0.0)) continue;
+                    size_t *ridx = lp_idmap_lookup(all_roots, &fr->root);
+                    SlotRootAcc *a = &acc[*ridx];
+                    if (allied) {
+                        a->has_ally = true;
+                        a->ally_surplus += surp;
+                        if (fr->trust > a->ally_trust) a->ally_trust = fr->trust;
+                        if (fr->witness_deviation > a->ally_wdev) a->ally_wdev = fr->witness_deviation;
+                    } else {
+                        a->has_riv = true;
+                        a->riv_surplus += surp;
+                        if (fr->trust > a->riv_trust) a->riv_trust = fr->trust;
+                        if (fr->witness_deviation > a->riv_wdev) a->riv_wdev = fr->witness_deviation;
+                    }
+                }
+            }
+        }
+
+        size_t nr = 0;
+        for (size_t r = 0; r < n_distinct_roots; r++) {
+            const SlotRootAcc *a = &acc[r];
+            if (!a->has_dir && !a->has_ally && !a->has_riv) continue;
+            double eff_games = a->has_dir ? a->dir_games : 0.0;
+            double eff_wins  = a->has_dir ? a->dir_wins  : 0.0;
+            double eff_trust = a->has_dir ? a->dir_trust : 0.0;
+            double eff_wdev  = a->has_dir ? a->dir_wdev  : 0.0;
+            lp_rating opp = a->has_dir ? a->dir_opp : (lp_rating){ LP_GLICKO_RATING, 0.0, LP_GLICKO_VOLATILITY };
+
+            if (a->has_ally && a->ally_surplus > 0.0) {
+                eff_games += a->ally_surplus;
+                eff_wins += a->ally_surplus;
+                eff_trust = fmax(eff_trust, a->ally_trust);
+                eff_wdev = fmax(eff_wdev, a->ally_wdev);
+            }
+            if (a->has_riv && a->riv_surplus > 0.0) {
+                eff_games += a->riv_surplus;
+                if (mode == LP_RIVALRY_PROMINENCE)
+                    eff_wins += 0.5 * a->riv_surplus;
+                eff_trust = fmax(eff_trust, a->riv_trust);
+                eff_wdev = fmax(eff_wdev, a->riv_wdev);
+            }
+            if (!(eff_games > 0.0) || !(eff_trust > 0.0)) continue;
+            double precision = lp_witness_precision(eff_trust, fmax(LP_ATTEST_FLOOR, eff_wdev));
+            double weight = g(opp.deviation / LP_GLICKO_SCALE);
+            if (precision == 0.0 || weight == 0.0) continue;
+            double raw_score = eff_wins / eff_games;
+            sroots[nr] = (SeriesRoot){
+                .games = eff_games,
+                .score = fmin(1.0, fmax(0.0, 0.5 + eff_trust * (raw_score - 0.5))),
+                .anchor = (opp.rating - LP_GLICKO_RATING) / LP_GLICKO_SCALE,
+                .weight = weight,
+                .precision = precision,
+                .performance = (p->rating - LP_GLICKO_RATING) / LP_GLICKO_SCALE,
+                .id = *lp_idmap_key(all_roots, r)
+            };
+            nr++;
+        }
+
+        if (!solve_series_roots(p, sroots, nr, oc->direct_matches, &temp_standings[oidx])) {
+            failure = ERANGE;
+            goto loop_fail;
+        }
+
+        if (info_offsets) {
+            orig_info_first[oidx] = temp_info_used;
+            size_t cnt = 0;
+            for (size_t s = 0; s < nr; s++) {
+                size_t *ridx = lp_idmap_lookup(all_roots, &sroots[s].id);
+                const SlotRootAcc *a = ridx ? &acc[*ridx] : NULL;
+                if (!a || !a->has_dir || !(a->dir_games > 0.0)) continue;
+                double frac = sroots[s].games > 0.0 ? (a->dir_games / sroots[s].games) : 0.0;
+                temp_info[temp_info_used + cnt] = (lp_series_information){
+                    .dependence_root = sroots[s].id,
+                    .games = (uint64_t)llround(a->dir_games),
+                    .information = sroots[s].information * frac
+                };
+                cnt++;
+            }
+            if (cnt > 1)
+                qsort(temp_info + temp_info_used, cnt, sizeof *temp_info, information_order);
+            orig_info_count[oidx] = cnt;
+            temp_info_used += cnt;
+        }
+    }
+
+    if (info_offsets) {
+        size_t total_needed = 0;
+        for (size_t i = 0; i < nclaims; i++) total_needed += orig_info_count[i];
+        if (info_out && info_cap < total_needed) {
+            info_offsets[nclaims] = total_needed;
+            failure = ENOSPC;
+            goto loop_fail;
+        }
+        size_t cursor = 0;
+        for (size_t i = 0; i < nclaims; i++) {
+            info_offsets[i] = cursor;
+            size_t cnt = orig_info_count[i];
+            if (info_out && cnt > 0)
+                memcpy(info_out + cursor, temp_info + orig_info_first[i], cnt * sizeof *info_out);
+            cursor += cnt;
+        }
+        info_offsets[nclaims] = cursor;
+    }
+
+    memcpy(standings_out, temp_standings, nclaims * sizeof *standings_out);
+    ok = true;
+
+loop_fail:
+    lp_free(dir_fraction);
+    lp_free(sroots);
+    lp_free(acc);
+    lp_free(orig_info_count);
+    lp_free(orig_info_first);
+    lp_free(temp_info);
+    lp_free(temp_standings);
+cleanup:
+    lp_idmap_free(all_roots);
+    lp_free(folded);
+    lp_free(ord);
+    if (!ok) errno = failure;
+    return ok;
+}

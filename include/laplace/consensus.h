@@ -167,6 +167,30 @@ typedef enum {
 } lp_verdict;
 LP_API lp_verdict lp_claim_verdict(double rating, double deviation, uint64_t matches);
 
+/* Structural slot rivalry over competing claims sharing a Plane 2 slot (zero synthetic
+ * matchup entities). Claims and roots are canonically ordered so every permutation of
+ * claims or observations yields bit-identical standings and Fisher root information. */
+typedef enum {
+    LP_RIVALRY_NONE       = 0,
+    LP_RIVALRY_PROMINENCE = 1,
+    LP_RIVALRY_EXCLUSIVE  = 2
+} lp_rivalry_mode;
+
+typedef struct {
+    lp_id    claim;
+    size_t   first;
+    size_t   count;
+    uint32_t side;  /* 0: distinct rival; equal non-zero side: allied/converse formulations (e.g. hypernym vs converse hyponym) */
+    uint32_t pad;
+} lp_rivalry_claim;
+
+LP_API bool lp_series_rivalry(const lp_rating *prior, int32_t mode,
+                              const lp_rivalry_claim *claims, size_t nclaims,
+                              const lp_series_entry *entries, size_t nentries,
+                              lp_standing *standings_out,
+                              lp_series_information *info_out, size_t info_cap,
+                              size_t *info_offsets);
+
 #ifdef __cplusplus
 }
 #endif
