@@ -171,30 +171,34 @@ lp_ref lp_text_segments(lp_text *c, const uint8_t *s, size_t n, lp_text_segment_
     return lp_text_decompose_segments(c, s, n, NULL, NULL, visit, sink);
 }
 
-bool lp_text_code_keys(lp_text *c,const uint8_t *s,size_t n,lp_text_segment_fn visit,void *sink){
-    if(!c || !s || !visit || n>INT32_MAX)return false;
-    /* A syntax leaf is composed by the text reader as a whole. The word
-     * constituents of an identifier are not independent search obligations.
-     * Use the continuation class also at the start to retain numeric keys. */
-    bool emitted=false;
-    for(size_t i=0;i<n;){
-        size_t start=i;
-        while(i<n){
-            size_t next=i;
-            uint32_t cp;
-            if(!lp_utf8_next(s,n,&next,&cp))return false;
-            if(!u_hasBinaryProperty((UChar32)cp,UCHAR_XID_CONTINUE)){
-                if(i==start)start=i=next;
-                break;
-            }
-            i=next;
-        }
-        if(i>start){
-            lp_ref root=lp_text_decompose(c,s+start,i-start,NULL,NULL);
-            visit(sink,start,i-start,&root);
-            emitted=true;
-        }
+int lp_text_next_code_span(const uint8_t *s,size_t n,size_t *begin,size_t *end){
+    if(!s || !begin || !end || *end>n || n>INT32_MAX)return -1;
+    /* Use the continuation class at the start too, retaining numeric keys.
+     * Both syntax composition and search consume these exact boundaries. */
+    size_t start=*end,at=start;
+    while(at<n){
+        size_t prev=at;
+        uint32_t cp;
+        if(!lp_utf8_next(s,n,&at,&cp))return -1;
+        if(u_hasBinaryProperty((UChar32)cp,UCHAR_XID_CONTINUE))continue;
+        if(start<prev){at=prev;break;}
+        start=at;
     }
+    *begin=start;*end=at;
+    return start<at;
+}
+
+bool lp_text_code_keys(lp_text *c,const uint8_t *s,size_t n,lp_text_segment_fn visit,void *sink){
+    if(!c || !visit)return false;
+    size_t begin,end=0;
+    bool emitted=false;
+    int status;
+    while((status=lp_text_next_code_span(s,n,&begin,&end))>0){
+        lp_ref root=lp_text_decompose(c,s+begin,end-begin,NULL,NULL);
+        visit(sink,begin,end-begin,&root);
+        emitted=true;
+    }
+    if(status<0)return false;
     if(n && !emitted)lp_text_segments(c,s,n,visit,sink);
     return true;
 }

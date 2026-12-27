@@ -45,6 +45,17 @@ int main(void){
               && keys.count==(k==2 ? 2 : 1) && keys.offset==strlen(code[k]),
               "source search retains identifier roots and symbol-only segments");
     }
+    const uint8_t embedded[]="(_x2, caf\xc3\xa9_\xce\xb1)\r\n";
+    size_t begin=0,end=0;
+    CHECK(lp_text_next_code_span(embedded,sizeof embedded-1,&begin,&end)==1 && begin==1 && end==4,
+          "identifier following a delimiter retains a leading connector");
+    CHECK(lp_text_next_code_span(embedded,sizeof embedded-1,&begin,&end)==1 && begin==6 && end==14,
+          "identifier spans use UTF-8 byte offsets across scripts");
+    CHECK(lp_text_next_code_span(embedded,sizeof embedded-1,&begin,&end)==0 && end==sizeof embedded-1,
+          "trailing punctuation and newlines do not become key occurrences");
+    end=0;
+    CHECK(lp_text_next_code_span((const uint8_t *)"\xff",1,&begin,&end)<0,
+          "invalid UTF-8 fails the code span reader");
     segments.offset = segments.count = 0;
     size_t composed = 0;
     lp_ref recorded = lp_text_decompose_segments(tx,(const uint8_t *)segment_text,strlen(segment_text),

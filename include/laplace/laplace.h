@@ -850,6 +850,9 @@ typedef void (*lp_text_segment_fn)(void *sink, size_t offset, size_t length, con
  * when capacity is smaller. Read before reusing the text context. */
 LP_API size_t lp_text_sentence_ends(const lp_text *, size_t *ends, size_t capacity);
 LP_API lp_ref lp_text_segments(lp_text *, const uint8_t *s, size_t n, lp_text_segment_fn, void *sink);
+/* Iterate exact code-key byte ranges in source order. Start with end=0.
+ * Returns 1 for [begin,end), 0 at exhaustion and -1 for invalid input. */
+LP_API int lp_text_next_code_span(const uint8_t *s, size_t n, size_t *begin, size_t *end);
 /* Whole source identifiers, including connectors. Each key is the ordinary
  * text trunk of the exact source span. Symbol-only queries retain segments. */
 LP_API bool lp_text_code_keys(lp_text *, const uint8_t *s, size_t n, lp_text_segment_fn, void *sink);
