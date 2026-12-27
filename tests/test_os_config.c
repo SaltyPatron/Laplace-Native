@@ -48,6 +48,7 @@ int main(void) {
     unset_var("LAPLACE_HIGHWAY");
     unset_var("LAPLACE_CHESS");
     unset_var("LAPLACE_DATA");
+    unset_var("LAPLACE_DB_POOL_SIZE");
 
     /* 1. Missing explicit config fails loud */
     char err[256] = "";
@@ -148,6 +149,13 @@ int main(void) {
     CHECK(c->times == 0, "explicit runtime.times=false beats ambient LAPLACE_TIMES=1");
     CHECK(c->db_pool_size == 3, "explicit database.pool_size beats ambient LAPLACE_DB_POOL_SIZE");
     CHECK(c->working_set_bytes == 123456, "explicit working_set_bytes beats ambient LAPLACE_WORKING_SET_BYTES");
+    unset_var("LAPLACE_CONFIG");
+    CHECK(os_config_init(NULL, NULL, err, sizeof err) && os_config()->db_pool_size == 99, "unclipped environment pool");
+    const char *invalid_pool[] = {"0","-1","2x","4294967298","9999999999999999999999999"};
+    for (size_t i = 0; i < sizeof invalid_pool/sizeof *invalid_pool; ++i) {
+        setenv("LAPLACE_DB_POOL_SIZE", invalid_pool[i], 1);
+        CHECK(!os_config_init(NULL, NULL, err, sizeof err) && strstr(err, "LAPLACE_DB_POOL_SIZE"), "reject invalid pool");
+    }
     unset_var("LAPLACE_TIMES");
     unset_var("LAPLACE_DB_POOL_SIZE");
     unset_var("LAPLACE_WORKING_SET_BYTES");

@@ -1,4 +1,5 @@
 #include "os_config_internal.h"
+#include <limits.h>
 
 /* ---- laplace.config/v1 section applier ---- */
 
@@ -43,7 +44,7 @@ static bool apply_v1_scope(const lp_json *j, uint32_t obj, os_config_t *c, bool 
         if (!lp_oscfg_json_opt_str(j, db, "require_auth", c->db_auth, sizeof c->db_auth, false, err, err_cap)) return false;
         if (!lp_oscfg_json_opt_str(j, db, "passfile", passfile, sizeof passfile, true, err, err_cap)) return false;
         if (!lp_oscfg_json_opt_i64(j, db, "connect_timeout", &ctimeout, 1, 3600, err, err_cap)) return false;
-        if (!lp_oscfg_json_opt_i64(j, db, "pool_size", &pool, 1, 64, err, err_cap)) return false;
+        if (!lp_oscfg_json_opt_i64(j, db, "pool_size", &pool, 1, INT_MAX, err, err_cap)) return false;
         if (lp_json_get(j, db, "pool_size") != LP_JSON_NONE) *pinned_mask |= PIN_DB_POOL_SIZE;
         c->db_port = (int)port;
         c->db_pool_size = (int)pool;

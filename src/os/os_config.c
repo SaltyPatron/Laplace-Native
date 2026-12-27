@@ -1,4 +1,5 @@
 #include "os_config_internal.h"
+#include <limits.h>
 
 static pthread_mutex_t g_cfg_mu = PTHREAD_MUTEX_INITIALIZER;
 static os_config_t g_cfg;
@@ -596,18 +597,16 @@ static bool os_config_init_locked(const char *explicit_path, const char *profile
     apply_env_str(next.highway_branches, sizeof next.highway_branches, "LAPLACE_HIGHWAY_PROFILE", false, is_explicit);
     apply_env_str(next.highway_branches, sizeof next.highway_branches, "LAPLACE_HIGHWAY_BRANCHES", false, is_explicit);
 
-    {
-        uint64_t pool = 0;
-        apply_env_u64(&pool, "LAPLACE_DB_POOL_SIZE", is_explicit);
-        if (pool > 0) next.db_pool_size = (int)pool;
-    }
-    apply_env_u64(&next.batch_mb, "LAPLACE_BATCH_MB", is_explicit);
-    apply_env_u64(&next.nodes_per_mb, "LAPLACE_NODES_PER_MB", is_explicit);
-    apply_env_u64(&next.publish_grain_bytes, "LAPLACE_PUBLISH_GRAIN_BYTES", is_explicit);
-    {
-        uint64_t dp = (uint64_t)(next.db_pool_size > 0 ? next.db_pool_size : 0);
-        apply_env_u64(&dp, "LAPLACE_DB_POOL_SIZE", is_explicit && (pinned_mask & PIN_DB_POOL_SIZE));
-        if (dp > 0 && dp <= 64) next.db_pool_size = (int)dp;
+    const char *pool = getenv("LAPLACE_DB_POOL_SIZE");
+    if (pool && *pool && !(is_explicit && (pinned_mask & PIN_DB_POOL_SIZE))) {
+        char *end = NULL;
+        errno = 0;
+        long size = strtol(pool, &end, 10);
+        if (!isdigit((unsigned char)*pool) || *end || errno == ERANGE || size < 1 || size > INT_MAX) {
+            envmap_free(&me);
+            return lp_oscfg_cfg_err(err, err_cap, "LAPLACE_DB_POOL_SIZE must be an integer in 1..%d", INT_MAX);
+        }
+        next.db_pool_size = (int)size;
     }
     apply_env_u64(&next.batch_mb, "LAPLACE_BATCH_MB", is_explicit && (pinned_mask & PIN_BATCH_MB));
     apply_env_u64(&next.nodes_per_mb, "LAPLACE_NODES_PER_MB", is_explicit && (pinned_mask & PIN_NODES_PER_MB));
