@@ -207,6 +207,15 @@ int main(void){
     /* compute envelope & work counters (#1709) */
     {
         lp_envelope fast = lp_envelope_preset(LP_ENVELOPE_FAST);
+        for (int p=LP_ENVELOPE_FAST;p<=LP_ENVELOPE_DEEP;p++) {
+            lp_envelope budget = lp_envelope_preset(p);
+            lp_work_counters delayed = { .wall_us=UINT64_MAX, .db_probes=1 };
+            CHECK(!budget.max_wall_us && budget.max_db_probes && lp_work_check(&budget,&delayed),
+                  "presets bound work independently of elapsed time");
+            budget.max_wall_us = delayed.wall_us-1;
+            CHECK(lp_work_exceeded(&budget,&delayed)==LP_LIMIT_WALL_US,
+                  "explicit wall deadline remains binding");
+        }
         lp_work_weights w = lp_work_weights_default();
         lp_work_counters c1 = { .wall_us = 1000, .db_probes = 3, .rows_scanned = 100, .bytes_alloc = 2048, .hops = 1, .tokens_out = 10 };
         lp_work_counters c2 = { .wall_us = 500, .db_probes = 6, .rows_scanned = 50, .bytes_alloc = 1024, .hops = 1, .tokens_out = 5, .truncated = 1, .exhausted_reason = LP_LIMIT_DB_PROBES };

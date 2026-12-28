@@ -10,10 +10,11 @@ static uint32_t sat_add32(uint32_t a, uint32_t b){
 }
 
 lp_envelope lp_envelope_preset(int32_t preset){
+    /* A preset bounds deterministic work. Only an explicit caller or host
+     * deadline bounds elapsed time. Always measure wall_us independently. */
     switch (preset) {
     case LP_ENVELOPE_FAST:
         return (lp_envelope){
-            .max_wall_us = 100000ull,
             .max_db_probes = 8ull,
             .max_rows_scanned = 4096ull,
             .max_bytes_alloc = 16ull * 1024ull * 1024ull,
@@ -23,7 +24,6 @@ lp_envelope lp_envelope_preset(int32_t preset){
         };
     case LP_ENVELOPE_STANDARD:
         return (lp_envelope){
-            .max_wall_us = 1000000ull,
             .max_db_probes = 64ull,
             .max_rows_scanned = 65536ull,
             .max_bytes_alloc = 64ull * 1024ull * 1024ull,
@@ -33,7 +33,6 @@ lp_envelope lp_envelope_preset(int32_t preset){
         };
     case LP_ENVELOPE_DEEP:
         return (lp_envelope){
-            .max_wall_us = 2000000ull,
             .max_db_probes = 256ull,
             .max_rows_scanned = 1048576ull,
             .max_bytes_alloc = 512ull * 1024ull * 1024ull,
