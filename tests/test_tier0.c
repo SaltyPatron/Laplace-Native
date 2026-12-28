@@ -169,8 +169,12 @@ int main(int argc, char **argv){
 
     uint8_t mapped[32], streamed[32]; char hex[65];
     lp_tier0_fingerprint(t0, mapped);
-    if (file_fingerprint(path, streamed))
+    if (file_fingerprint(path, streamed)) {
         CHECK(memcmp(mapped, streamed, 32) == 0, "mapped and streamed BLAKE3 fingerprints differ");
+        uint8_t repeat[32];
+        lp_tier0_fingerprint(t0, repeat);
+        CHECK(memcmp(repeat, streamed, 32) == 0, "reused Tier-0 fingerprint differs from file");
+    }
     lp_hex(mapped, 32, hex); printf("tier0 BLAKE3-256: %s\n", hex);
 
     CHECK(lp_tier0_parse_branches("ascii") == LP_TIER0_BRANCH_ASCII, "parse ascii branch");

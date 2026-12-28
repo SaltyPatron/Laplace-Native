@@ -121,6 +121,8 @@ typedef struct Tier0Index {
     size_t count;
     uint32_t branches;
     bool owned_table;
+    bool fingerprint_ready;
+    uint8_t fingerprint[32];
     lp_idindex *ids;
     uint32_t *slot_of_codepoint, *codepoint_of_slot;
     struct Tier0Index *next;
@@ -129,8 +131,8 @@ typedef struct Tier0Index {
 static Tier0Index *indexes;
 static lp_lock index_mu = LP_LOCK_INIT;
 
-static const Tier0Index *index_for(const lp_tier0_record *table){
-    for (const Tier0Index *x = __atomic_load_n(&indexes, __ATOMIC_ACQUIRE); x; x = x->next)
+static Tier0Index *index_for(const lp_tier0_record *table){
+    for (Tier0Index *x = __atomic_load_n(&indexes, __ATOMIC_ACQUIRE); x; x = x->next)
         if (x->table == table) return x;
     return NULL;
 }
@@ -409,10 +411,27 @@ int64_t lp_tier0_codepoint(const lp_tier0_record *table, const lp_id *id){
     return slot < 0 ? -1 : (int64_t)x->codepoint_of_slot[slot];
 }
 
-void lp_tier0_fingerprint(const lp_tier0_record *t0, uint8_t out[32]){
-    const Tier0Index *x = index_for(t0);
-    size_t count = x ? x->count : (size_t)LP_TIER0_COUNT;
+static void fingerprint_records(const lp_tier0_record *t0, size_t count, uint8_t out[32]){
     blake3_hasher h; blake3_hasher_init(&h);
     blake3_hasher_update(&h, t0, count * sizeof(lp_tier0_record));
     blake3_hasher_finalize(&h, out, 32);
+}
+
+void lp_tier0_fingerprint(const lp_tier0_record *t0, uint8_t out[32]){
+    Tier0Index *x = index_for(t0);
+    /* Only a validated, published table is immutable. A builder may reuse
+     * its buffer. Each mapped branch profile owns its own exact byte range. */
+    if (!x) {
+        fingerprint_records(t0, LP_TIER0_COUNT, out);
+        return;
+    }
+    if (!__atomic_load_n(&x->fingerprint_ready, __ATOMIC_ACQUIRE)) {
+        lp_lock_take(&index_mu);
+        if (!__atomic_load_n(&x->fingerprint_ready, __ATOMIC_RELAXED)) {
+            fingerprint_records(t0, x->count, x->fingerprint);
+            __atomic_store_n(&x->fingerprint_ready, true, __ATOMIC_RELEASE);
+        }
+        lp_lock_give(&index_mu);
+    }
+    memcpy(out, x->fingerprint, sizeof x->fingerprint);
 }
