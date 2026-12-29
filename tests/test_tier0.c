@@ -198,6 +198,15 @@ int main(int argc, char **argv){
     }
 
     const lp_tier0_record *utf_t0 = lp_tier0_map_branches(path, LP_TIER0_BRANCH_ASCII | LP_TIER0_BRANCH_UTF);
+    char spec[4200];
+    snprintf(spec, sizeof spec, "%s@utf", path);
+    CHECK(utf_t0 && lp_tier0_map(spec) == utf_t0, "equivalent UTF profile uses the same mapping");
+    const lp_tier0_record *utf_only = lp_tier0_map_branches(path, LP_TIER0_BRANCH_UTF);
+    CHECK(utf_only && lp_tier0_active_branches(utf_only) == LP_TIER0_BRANCH_UTF
+          && !lp_tier0_at(utf_only, 'A') && lp_tier0_at(utf_only, 0x03a9), "UTF shard differs from UTF profile");
+    const lp_tier0_record *han_only = lp_tier0_map_branches(path, LP_TIER0_BRANCH_CJK);
+    CHECK(han_only && lp_tier0_active_branches(han_only) == LP_TIER0_BRANCH_CJK
+          && !lp_tier0_at(han_only, 'A') && lp_tier0_at(han_only, 0x72ac), "CJK shard differs from BMP profile");
     CHECK(utf_t0 != NULL, "map UTF Tier-0 branch");
     if (utf_t0) {
         CHECK(lp_tier0_record_count(utf_t0) == LP_TIER0_ASCII_COUNT + LP_TIER0_UTF_COUNT, "UTF branch count");

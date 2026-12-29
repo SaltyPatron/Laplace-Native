@@ -29,13 +29,13 @@ bool lp_name_same(const char *a, size_t al, const char *b, size_t bl){
     }
 }
 
-const char *lp_flags_path(void){ static char path[4096]; return lp_tier0_sibling("LAPLACE_FLAGS", ".flags", path, sizeof path); }
+const char *lp_flags_path(void){ static _Thread_local char path[4096]; return lp_tier0_sibling("LAPLACE_FLAGS", ".flags", path, sizeof path); }
 
-static void flags_strip_base(const char *path, char *out, size_t cap){
+static bool flags_strip_base(const char *path, char *out, size_t cap){
     size_t n = strlen(path);
-    const char *at = strrchr(path, '@');
+    const char *at = lp_profile_suffix(path);
     if (at && at > path) n = (size_t)(at - path);
-    if (n >= cap) n = cap - 1;
+    if (n >= cap) return false;
     memcpy(out, path, n);
     out[n] = 0;
     for (unsigned s = 0; s < LP_TIER0_SHARD_COUNT; s++) {
@@ -46,13 +46,14 @@ static void flags_strip_base(const char *path, char *out, size_t cap){
             break;
         }
     }
+    return true;
 }
 
 bool lp_flags_shard_path(const char *base_path, lp_tier0_shard shard, char *out, size_t cap){
     const char *name = lp_tier0_shard_name(shard);
     if (!base_path || !*base_path || !name || !out || cap < 16) return false;
     char stem[4096];
-    flags_strip_base(base_path, stem, sizeof stem);
+    if (!flags_strip_base(base_path, stem, sizeof stem)) return false;
     int w = snprintf(out, cap, "%s.%s.bin", stem, name);
     return w > 0 && (size_t)w < cap;
 }
@@ -156,7 +157,7 @@ static const lp_flags *flags_load_records(const char *stem, uint32_t branches){
 static const void *flags_open(const char *spec){
     char stem[4096];
     uint32_t branches = LP_TIER0_BRANCH_ALL;
-    const char *at = strrchr(spec, '@');
+    const char *at = lp_profile_suffix(spec);
     if (at && at > spec) {
         char *end = NULL;
         unsigned long num = strtoul(at + 1, &end, 10);
@@ -166,17 +167,16 @@ static const void *flags_open(const char *spec){
         if (!parsed) return NULL;
         branches = parsed;
     }
-    flags_strip_base(spec, stem, sizeof stem);
-    const lp_flags *m = flags_load_records(stem, branches);
-    if (!m) return NULL;
+    if (!flags_strip_base(spec, stem, sizeof stem)) return NULL;
     char lp[4200];
     snprintf(lp, sizeof lp, "%s.layout", stem);
     FlagsLayout *fl = calloc(1, sizeof *fl);
     if (!fl) return NULL;
-    fl->pub.flags = m;
     fl->branches = branches;
     Reading r = { &fl->pub, 0, 0 };
-    if (!lp_lines(lp, 5, field_line, &r)) { free(fl); return NULL; }
+    if (!lp_lines(lp, 5, field_line, &r) || !(fl->pub.flags = flags_load_records(stem, branches))) {
+        free(fl->pub.field); free(fl->pub.value); free(fl); return NULL;
+    }
     fl->f_gc = lp_flags_field(&fl->pub, "gc");
     fl->f_wspace = lp_flags_field(&fl->pub, "WSpace");
     fl->f_alpha = lp_flags_field(&fl->pub, "Alpha");
@@ -197,17 +197,17 @@ const lp_layout *lp_flags_map_branches(const char *base_path, uint32_t branches)
         branches = env && *env ? lp_tier0_parse_branches(env) : LP_TIER0_BRANCH_ALL;
         if (!branches) return NULL;
     }
-    branches &= LP_TIER0_BRANCH_ALL;
-    if (!branches) return NULL;
-    char key[4200];
-    if (branches == LP_TIER0_BRANCH_ALL) snprintf(key, sizeof key, "%s", raw);
-    else snprintf(key, sizeof key, "%s@%u", raw, branches);
+    if (!branches || (branches & ~LP_TIER0_BRANCH_ALL)) return NULL;
+    char key[4200], stem[4096];
+    if (!flags_strip_base(raw, stem, sizeof stem)) return NULL;
+    if (branches == LP_TIER0_BRANCH_ALL) return lp_cached("flags", stem, flags_open);
+    snprintf(key, sizeof key, "%s@%u", stem, branches);
     return lp_cached("flags", key, flags_open);
 }
 
 const lp_layout *lp_flags_map(const char *path){
     const char *raw = path && *path ? path : lp_flags_path();
-    const char *at = strrchr(raw, '@');
+    const char *at = lp_profile_suffix(raw);
     if (at && at > raw) {
         char base[4096];
         size_t len = (size_t)(at - raw);

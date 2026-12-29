@@ -25,6 +25,9 @@ int main(void){
 
     CHECK(lp_flags_split_file(lp_flags_path()), "split flags into modular shards");
     const lp_layout *ascii_l = lp_flags_map_branches(lp_flags_path(), LP_TIER0_BRANCH_ASCII);
+    char ascii_path[4096];
+    CHECK(lp_flags_shard_path(lp_flags_path(), LP_TIER0_SHARD_ASCII, ascii_path, sizeof ascii_path)
+          && ascii_l && lp_flags_map(ascii_path) == ascii_l, "flags shard and branch share one mapping");
     CHECK(ascii_l && lp_flags_active_branches(ascii_l) == LP_TIER0_BRANCH_ASCII, "map ascii flags branch");
     if (ascii_l) {
         CHECK(!strcmp(said(ascii_l, 'A', "General_Category"), "Uppercase_Letter"), "ascii branch preserves A");

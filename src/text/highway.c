@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-const char *lp_highway_path(void){ static char path[4096]; return lp_tier0_sibling("LAPLACE_HIGHWAY", ".highway", path, sizeof path); }
+const char *lp_highway_path(void){ static _Thread_local char path[4096]; return lp_tier0_sibling("LAPLACE_HIGHWAY", ".highway", path, sizeof path); }
 
 lp_highway_shard lp_highway_list_shard(const char *list_name){
     if (!list_name || !*list_name) return LP_HIGHWAY_SHARD_CORE;
@@ -415,7 +415,7 @@ static bool identifiers_read(Highway *mapped,const uint8_t *bytes,size_t size,si
 static const void *highway_open(const char *spec){
     char path[4096];
     uint32_t branches = LP_HIGHWAY_BRANCH_ALL;
-    const char *at_sep = strrchr(spec, '@');
+    const char *at_sep = lp_profile_suffix(spec);
     if (at_sep && at_sep > spec) {
         size_t len = (size_t)(at_sep - spec);
         if (len >= sizeof path) return NULL;
@@ -428,7 +428,8 @@ static const void *highway_open(const char *spec){
             : lp_highway_parse_branches(at_sep + 1);
         if (!branches) return NULL;
     } else {
-        snprintf(path, sizeof path, "%s", spec);
+        if (strlen(spec) >= sizeof path) return NULL;
+        memcpy(path, spec, strlen(spec) + 1);
     }
     size_t size; const uint8_t *m=lp_map_file(path,0,&size); if (!m) return NULL;
     bool references=size>=HW_HEADER && !memcmp(m,"LPHW0003",8);
@@ -551,8 +552,7 @@ const lp_highway *lp_highway_map_branches(const char *path, uint32_t branches){
         branches = env && *env ? lp_highway_parse_branches(env) : LP_HIGHWAY_BRANCH_ALL;
         if (!branches) return NULL;
     }
-    branches &= LP_HIGHWAY_BRANCH_ALL;
-    if (!branches) return NULL;
+    if (!branches || (branches & ~LP_HIGHWAY_BRANCH_ALL) || strlen(raw) >= 4096) return NULL;
     char key[4200];
     if (branches == LP_HIGHWAY_BRANCH_ALL) snprintf(key, sizeof key, "%s", raw);
     else snprintf(key, sizeof key, "%s@%u", raw, branches);
@@ -561,7 +561,7 @@ const lp_highway *lp_highway_map_branches(const char *path, uint32_t branches){
 
 const lp_highway *lp_highway_map(const char *path){
     const char *raw = path && *path ? path : lp_highway_path();
-    const char *at = strrchr(raw, '@');
+    const char *at = lp_profile_suffix(raw);
     if (at && at > raw) {
         char base[4096];
         size_t len = (size_t)(at - raw);

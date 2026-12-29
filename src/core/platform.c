@@ -1,12 +1,37 @@
 /* The platform layer (platform.h): POSIX and Windows behind one contract. */
+#ifndef _WIN32
+#ifndef _XOPEN_SOURCE
+#define _XOPEN_SOURCE 700
+#endif
+#endif
 #include "platform.h"
 #include <stdlib.h>
+#include <string.h>
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
 _Static_assert(sizeof(lp_lock) == sizeof(SRWLOCK), "lp_lock holds an SRWLOCK");
+
+char *lp_mapping_path(const char *path, size_t extra){
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
+    if (!n) return NULL;
+    wchar_t *w = malloc((size_t)n * sizeof *w);
+    if (!w) return NULL;
+    wchar_t *full = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, w, n)
+        ? _wfullpath(NULL, w, 0) : NULL;
+    free(w);
+    if (!full) return NULL;
+    n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, full, -1, NULL, 0, NULL, NULL);
+    char *out = n && extra <= SIZE_MAX - (size_t)n ? malloc((size_t)n + extra) : NULL;
+    if (out && !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, full, -1, out, n, NULL, NULL)) {
+        free(out); out = NULL;
+    }
+    free(full);
+    if (out) for (char *s = out; *s; s++) if (*s == '\\') *s = '/';
+    return out;
+}
 
 const void *lp_map_file(const char *path, size_t want, size_t *size){
     wchar_t w[4096];                                   /* paths are UTF-8, as on every other platform */
@@ -44,6 +69,38 @@ ptrdiff_t lp_getline(char **line, size_t *cap, FILE *f){
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+char *lp_mapping_path(const char *path, size_t extra){
+    /* The normal service path is already absolute. Avoid a filesystem
+     * walk for every hit. Resolve parent references through the OS. */
+    if (path[0] == '/' && !strstr(path, "//") && !strstr(path, "/./") && !strstr(path, "/../")) {
+        size_t bytes = strlen(path) + 1;
+        char *out = extra <= SIZE_MAX - bytes ? malloc(bytes + extra) : NULL;
+        if (out) memcpy(out, path, bytes);
+        return out;
+    }
+    const char *leaf = strrchr(path, '/');
+    char *dir;
+    if (leaf) {
+        size_t size = (size_t)(++leaf - path);
+        char *parent = malloc(size + 1);
+        if (!parent) return NULL;
+        memcpy(parent, path, size); parent[size] = 0;
+        dir = realpath(parent, NULL);
+        free(parent);
+    } else {
+        leaf = path;
+        dir = realpath(".", NULL);
+    }
+    if (!dir) return NULL;
+    size_t n = strlen(dir), k = strlen(leaf) + 1;
+    bool sep = dir[n - 1] != '/';
+    char *out = extra <= SIZE_MAX - n - sep - k ? realloc(dir, n + sep + k + extra) : NULL;
+    if (!out) { free(dir); return NULL; }
+    if (sep) out[n++] = '/';
+    memcpy(out + n, leaf, k);
+    return out;
+}
 
 const void *lp_map_file(const char *path, size_t want, size_t *size){
     int fd = open(path, O_RDONLY); struct stat st; if (fd < 0) return NULL;

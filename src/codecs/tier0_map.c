@@ -358,8 +358,10 @@ const lp_tier0_record *lp_tier0_map_branches(const char *base_path, uint32_t bra
     bool first = true;
     for (unsigned s = 0; s < LP_TIER0_SHARD_COUNT; s++) {
         if (!(branches & (1u << s))) continue;
-        int w = snprintf(key + pos, sizeof key - (size_t)pos, "%s%s",
-                         first ? "" : "+", lp_tier0_shard_name((lp_tier0_shard)s));
+        const char *name = branches == LP_TIER0_BRANCH_UTF ? "utf-only"
+                         : branches == LP_TIER0_BRANCH_CJK ? "cjk-only"
+                         : lp_tier0_shard_name((lp_tier0_shard)s);
+        int w = snprintf(key + pos, sizeof key - (size_t)pos, "%s%s", first ? "" : "+", name);
         if (w < 0 || (size_t)w >= sizeof key - (size_t)pos) { errno = ENAMETOOLONG; return NULL; }
         pos += w; first = false;
     }
@@ -370,7 +372,15 @@ const lp_tier0_record *lp_tier0_map(const char *path){
     if (!path || !*path) {
         const char *prof = lp_cfg_branch_slot(0);
         if (prof && *prof) return lp_tier0_map_branches(lp_tier0_path(), lp_tier0_parse_branches(prof));
-        return lp_cached("tier0", lp_tier0_path(), tier0_open);
+        path = lp_tier0_path();
+    }
+    const char *at = lp_profile_suffix(path);
+    if (at) {
+        size_t n = (size_t)(at - path);
+        char base[4096];
+        if (n >= sizeof base) { errno = ENAMETOOLONG; return NULL; }
+        memcpy(base, path, n); base[n] = 0;
+        return lp_tier0_map_branches(base, lp_tier0_parse_branches(at + 1));
     }
     return lp_cached("tier0", path, tier0_open);
 }

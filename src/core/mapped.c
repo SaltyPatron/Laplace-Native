@@ -7,9 +7,17 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
 
 static lp_lock cache_mu = LP_LOCK_INIT;
-static struct { char kind[16], path[4096]; const void *p; } cache[16]; static int ncache;
+static lp_strmap *cache;
+
+/* The mapping owners retain their views until process exit. Only this
+ * lookup directory is ours, independent of the caller's allocator. */
+static void release_directory(void){
+    lp_strmap_free(cache);
+    cache = NULL;
+}
 
 static lp_lock cfg_mu = LP_LOCK_INIT;
 static struct {
@@ -97,12 +105,33 @@ const char *lp_cfg_isa_slot(void){
     return slot;
 }
 
+const char *lp_profile_suffix(const char *path){
+    const char *at = strrchr(path, '@');
+    return at && at > path && !strpbrk(at, "/\\") ? at : NULL;
+}
+
 const void *lp_cached(const char *kind, const char *path, const void *(*open)(const char *path)){
-    const void *p = NULL;
+    if (!kind || !*kind || !path || !*path || !open) { errno = EINVAL; return NULL; }
+    size_t nk = strlen(kind);
+    char *key = lp_mapping_path(path, nk);
+    if (!key) return NULL;
+    size_t prefix = strlen(key) + 1;
+    memcpy(key + prefix, kind, nk);  /* full path, NUL, full kind */
     lp_lock_take(&cache_mu);
-    for (int i = 0; i < ncache && !p; i++) if (!strcmp(cache[i].kind, kind) && !strcmp(cache[i].path, path)) p = cache[i].p;
-    if (!p && (p = open(path)) && ncache < 16) { snprintf(cache[ncache].kind, 16, "%s", kind); snprintf(cache[ncache].path, 4096, "%s", path); cache[ncache++].p = p; }
+    const void *const *hit = lp_strmap_lookup(cache, key, prefix + nk);
+    const void *p = hit ? *hit : open(path);
+    if (!hit && p) {
+        if (!cache) {
+            cache = lp_strmap_lasting(sizeof p);
+            if (atexit(release_directory)) abort();
+        }
+        const void **slot = lp_strmap_get(cache, key, prefix + nk, NULL);
+        *slot = p;
+    }
+    int err = errno;
     lp_lock_give(&cache_mu);
+    free(key);
+    errno = err;
     return p;
 }
 

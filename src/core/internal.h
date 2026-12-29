@@ -109,6 +109,8 @@ size_t lp_strmap_put_hashed(lp_strmap *m, const void *k, size_t len, uint64_t h,
 /* A perf-cache opened once per path for the life of the process: open runs the first time a path is asked for, and
  * every later caller shares what it made; a failure is not kept, so a cache generated later is found. */
 const void *lp_cached(const char *kind, const char *path, const void *(*open)(const char *path));
+/* An @profile is attached to the basename only. */
+const char *lp_profile_suffix(const char *path);
 /* A file's whole bytes published at path: written to a fresh temporary beside it, flushed to the device, and renamed
  * over path, so a reader sees the old file or the new one and never a part. False (errno set) leaves path as it was. */
 bool lp_write_atomic(const char *path, const void *bytes, size_t count);
