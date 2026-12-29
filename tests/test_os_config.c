@@ -49,6 +49,7 @@ int main(void) {
     unset_var("LAPLACE_CHESS");
     unset_var("LAPLACE_DATA");
     unset_var("LAPLACE_DB_POOL_SIZE");
+    unset_var("LAPLACE_COUPLE_SQL");
 
     /* 1. Missing explicit config fails loud */
     char err[256] = "";
@@ -62,6 +63,13 @@ int main(void) {
     write_text(bad_cfg, "{\"schema\":\"laplace.config/v1\",\"bogus_key\":123}");
     err[0] = 0;
     CHECK(!os_config_init(bad_cfg, NULL, err, sizeof err) && strstr(err, "bogus_key"), "unknown key must fail loud");
+    write_text(bad_cfg, "{\"schema\":\"laplace.config/v1\",\"runtime\":{\"couple_sql\":false}}");
+    CHECK(!os_config_init(bad_cfg, NULL, err, sizeof err) && strstr(err, "couple_sql"), "retired holder route rejected");
+    setenv("LAPLACE_COUPLE_SQL", "0", 1);
+    CHECK(!os_config_init(NULL, NULL, err, sizeof err) && strstr(err, "LAPLACE_COUPLE_SQL"), "retired environment route rejected");
+    write_text(bad_cfg, "{\"schema\":\"laplace.config/v1\",\"runtime\":{\"couple_sql\":true}}");
+    CHECK(os_config_init(bad_cfg, NULL, err, sizeof err) && os_config()->couple_sql, "explicit canonical route beats environment");
+    unset_var("LAPLACE_COUPLE_SQL");
 
     /* 3. Valid laplace.config/v1 with profile override + in-memory cache slots */
     char v1_cfg[1200];
@@ -80,6 +88,7 @@ int main(void) {
     setenv("LAPLACE_TIER0", "/env/should/lose/to/explicit.bin", 1);
     CHECK(os_config_init(v1_cfg, NULL, err, sizeof err), "valid laplace.config/v1 loads");
     const os_config_t *c = os_config();
+    CHECK(c->couple_sql, "canonical SQL coupling is the default");
     CHECK(!strcmp(c->profile, "dev"), "default_profile applied");
     CHECK(strstr(c->conninfo, "dbname='laplace_dev'") != NULL, "profile database override applied");
     CHECK(c->db_pool_size == 6 && c->batch_mb == 512 && c->times == 1, "runtime/db dials loaded");

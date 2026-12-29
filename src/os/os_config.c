@@ -502,6 +502,7 @@ static bool os_config_init_locked(const char *explicit_path, const char *profile
     uint32_t pinned_mask = 0;
     next.db_port = 5432;
     next.db_pool_size = 0;
+    next.couple_sql = 1;
     next.batch_mb = 1024;
     next.mcp_port = 5188;
     lp_oscfg_copy_str(next.mcp_host, sizeof next.mcp_host, "127.0.0.1");
@@ -617,7 +618,14 @@ static bool os_config_init_locked(const char *explicit_path, const char *profile
 
     apply_env_flag(&next.times, "LAPLACE_TIMES", is_explicit && (pinned_mask & PIN_TIMES));
     apply_env_flag(&next.unbounded, "LAPLACE_UNBOUNDED", is_explicit && (pinned_mask & PIN_UNBOUNDED));
-    apply_env_flag(&next.couple_sql, "LAPLACE_COUPLE_SQL", is_explicit && (pinned_mask & PIN_COUPLE_SQL));
+    /* Compatibility with clients that explicitly requested the SQL contract.
+     * An old request for the unbounded holder route must not be ignored. */
+    const char *couple = getenv("LAPLACE_COUPLE_SQL");
+    if (!next.couple_sql || (couple && *couple && !(is_explicit && (pinned_mask & PIN_COUPLE_SQL))
+                            && strcmp(couple, "1") && strcasecmp(couple, "true"))) {
+        envmap_free(&me);
+        return lp_oscfg_cfg_err(err, err_cap, "runtime.couple_sql / LAPLACE_COUPLE_SQL must be true (laplace_couple required)");
+    }
     apply_env_flag(&next.abi_trace, "LAPLACE_ABI_TRACE", is_explicit && (pinned_mask & PIN_ABI_TRACE));
     apply_env_flag(&next.trunks, "LAPLACE_TRUNKS", is_explicit && (pinned_mask & PIN_TRUNKS));
     apply_env_flag(&next.ingest_one, "LAPLACE_INGEST_ONE", is_explicit && (pinned_mask & PIN_INGEST_ONE));
