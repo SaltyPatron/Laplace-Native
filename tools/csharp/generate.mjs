@@ -54,9 +54,8 @@ if (posArgs.length >= 1) {
         ast = JSON.parse(raw);
     } catch (e) {
         if (e.code === 'ENOENT') {
-            if (!fs.existsSync(apiCPath) || apiIncludes.length === 0) process.exit(1);
-            console.log(`generate.mjs: ${apiIncludes.length} headers verified (compiler unavailable)`);
-            process.exit(0);
+            console.error(`generate.mjs: cannot check the public ABI without ${cc}`);
+            process.exit(1);
         }
         if (e.stderr) process.stderr.write(e.stderr);
         console.error(`generate.mjs: AST check failed (${e.message})`);

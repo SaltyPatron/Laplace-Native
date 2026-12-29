@@ -136,6 +136,8 @@ static inline void lp_id_hex(const lp_id *id, char out[33]){ lp_hex(id->b, 16, o
 static inline bool lp_id_unhex(const char *s, lp_id *out){ return lp_unhex(s, 16, out->b); }
 LP_API void lp_buf_id_hex(lp_buf *b, const lp_id *id);
 
+/* Raw bytes, including the empty input. Text identity uses lp_text_id. */
+LP_API bool lp_blake3_128(const uint8_t *data, size_t len, lp_id *out);
 /* A codepoint's ID: BLAKE3-128 of its UTF-8 bytes; surrogates are written in the generalized 3-byte form. */
 LP_API void lp_id_codepoint(uint32_t cp, lp_id *out);
 /* A composition's ID: BLAKE3-128 of its children's IDs in order, repeats included. One child is that child. */
@@ -243,7 +245,7 @@ LP_API size_t lp_hilbert4_ranges(const uint32_t lo[4], const uint32_t hi[4], lp_
  * weights each gap by its live B^4_1 overlap so exterior dead space merges at cost 0. */
 LP_API size_t lp_hilbert4_ball_ranges(const lp_coord *center, double radius, lp_hrange *out, size_t cap);
 /* The Hilbert value as it is stored: its top bit flipped, so bigint order is Hilbert order. */
-static inline int64_t lp_hilbert_key(uint64_t h){ return (int64_t)(h ^ 0x8000000000000000ull); }
+LP_API int64_t lp_hilbert_key(uint64_t h);
 /* A coordinate as the four doubles it is, m / 2^53; and back, false when a double is not on the fixed-point grid (or
  * outside [-1, 1]). */
 static inline void lp_coord_xyzm(const lp_coord *c, double out[4]){ for (int d = 0; d < 4; d++) out[d] = (double)c->m[d] / LP_FIXED_ONE; }
@@ -850,6 +852,12 @@ typedef void (*lp_text_segment_fn)(void *sink, size_t offset, size_t length, con
  * when capacity is smaller. Read before reusing the text context. */
 LP_API size_t lp_text_sentence_ends(const lp_text *, size_t *ends, size_t capacity);
 LP_API lp_ref lp_text_segments(lp_text *, const uint8_t *s, size_t n, lp_text_segment_fn, void *sink);
+/* All segment handles and original UTF-8 byte spans, with the canonical
+ * trunk from the same pass. NULL output with zero capacity measures.
+ * A short buffer returns false (ERANGE) and reports the required count. */
+typedef struct { lp_id id; uint32_t offset, length; } lp_text_span;
+LP_API bool lp_text_segment_batch(lp_text *context, const uint8_t *utf8, size_t len,
+                                  lp_text_span *out, size_t capacity, size_t *count, lp_id *root);
 /* Iterate exact code-key byte ranges in source order. Start with end=0.
  * Returns 1 for [begin,end), 0 at exhaustion and -1 for invalid input. */
 LP_API int lp_text_next_code_span(const uint8_t *s, size_t n, size_t *begin, size_t *end);

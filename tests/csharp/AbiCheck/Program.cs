@@ -34,6 +34,92 @@ unsafe
     var h = Encoding.ASCII.GetString(hex, 32);
     Check(h.Length == 32 && h.All(Uri.IsHexDigit), "lp_hex: " + h);
 
+    lp_id digest;
+    Check(LaplaceNative.lp_blake3_128(null, 0, &digest), "empty raw input");
+    LaplaceNative.lp_hex(&digest, 16, hex);
+    Check(Encoding.ASCII.GetString(hex, 32) == "af1349b9f5f9a1a6a0404dea36dcc949", "empty BLAKE3-128");
+    fixed (byte* bytes = "abc"u8)
+        Check(LaplaceNative.lp_blake3_128(bytes, 3, &digest), "nonempty raw input");
+    LaplaceNative.lp_hex(&digest, 16, hex);
+    Check(Encoding.ASCII.GetString(hex, 32) == "6437b3ac38465133ffb63b75273a8db5", "abc BLAKE3-128");
+
+    var t0 = LaplaceNative.lp_tier0_map(null);
+    var flags = LaplaceNative.lp_flags_map(null);
+    var highway = LaplaceNative.lp_highway_map(null);
+    Check(t0 != null && flags != null && highway != null, "map tier0, flags and highway ROMs");
+    if (t0 != null)
+    {
+        var atom = LaplaceNative.lp_tier0_at(t0, 'a');
+        Check(atom != null && LaplaceNative.lp_tier0_codepoint(t0, &a) == 'a', "scalar crosswalk");
+        var reader = LaplaceNative.lp_text_new(t0);
+        Check(reader != null, "ICU context");
+        if (reader != null)
+        {
+            try
+            {
+                fixed (byte* input = "ab 犬"u8)
+                {
+                    var value = LaplaceNative.lp_text_decompose(reader, input, 6, null, null);
+                    lp_text_span* spans = stackalloc lp_text_span[3];
+                    nuint count;
+                    lp_id root;
+                    Check(LaplaceNative.lp_text_segment_batch(reader, input, 6, spans, 3, &count, &root)
+                          && count == 3 && new ReadOnlySpan<byte>(root.b, 16).SequenceEqual(new ReadOnlySpan<byte>(value.id.b, 16))
+                          && spans[0].offset == 0 && spans[0].length == 2
+                          && spans[1].offset == 2 && spans[1].length == 1
+                          && spans[2].offset == 3 && spans[2].length == 3
+                          && LaplaceNative.lp_tier0_codepoint(t0, &spans[2].id) == 0x72ac, "ordered UTF-8 segment handles");
+                }
+            }
+            finally { LaplaceNative.lp_text_free(reader); }
+        }
+    }
+    if (flags != null)
+        Check(LaplaceNative.lp_is_separator_cp(flags, ' ') && !LaplaceNative.lp_is_separator_cp(flags, 'a'), "Unicode flags");
+    if (highway != null)
+    {
+        fixed (byte* upos = "upos\0"u8, brown = "brown\0"u8)
+        {
+            var list = LaplaceNative.lp_highway_list(highway, upos);
+            var noun = list == null ? null : LaplaceNative.lp_highway_at(highway, list, 7);
+            lp_edge* edges;
+            Check(noun != null && LaplaceNative.lp_highway_slot(highway, list, &noun->id) == 7
+                  && LaplaceNative.lp_highway_edges(highway, upos, 7, brown, &edges) == 52
+                  && edges != null && edges[0].from == 7, "highway list, slot and crosswalk");
+        }
+        fixed (byte* phase = "chess_phase\0"u8, domain = "math_domain\0"u8)
+        {
+            var chess = LaplaceNative.lp_highway_bank(highway, phase);
+            var math = LaplaceNative.lp_highway_bank(highway, domain);
+            lp_mask256 mask = default;
+            Check(chess != null && math != null && LaplaceNative.lp_mask256_put(&mask, chess, 0)
+                  && LaplaceNative.lp_mask256_put(&mask, math, 0)
+                  && LaplaceNative.lp_mask256_get(&mask, chess) == 0 && mask.w[1] == 1 && mask.w[3] == (1UL << 24)
+                  && LaplaceNative.lp_mask256_clear(&mask, chess) && mask.w[1] == 0
+                  && LaplaceNative.lp_mask256_has(&mask, math, 0), "high-word flags and enum banks");
+        }
+    }
+
+    lp_coord* coords = stackalloc lp_coord[2];
+    coords[0] = coords[1] = default;
+    coords[0].m[0] = -5;
+    coords[1].m[0] = 2;
+    lp_coord centroid;
+    LaplaceNative.lp_coord_centroid(coords, 2, &centroid);
+    ulong curve = LaplaceNative.lp_hilbert4(&centroid);
+    Check(centroid.m[0] == -1 && LaplaceNative.lp_hilbert_key(curve) == unchecked((long)(curve ^ (1UL << 63))),
+          "integer mean and signed Hilbert key");
+
+    ulong metadata = 3 | (1UL << 30) | (2UL << 33) | (12345UL << 35);
+    uint spare = 0xabcde11;
+    byte* path = stackalloc byte[37];
+    lp_vertex vertex;
+    Check(LaplaceNative.lp_ewkb_runs_spare(&ab, &metadata, &spare, 1, path, 37) == 37
+          && LaplaceNative.lp_path_vertices(path, 37, &vertex, 1) == 1
+          && new ReadOnlySpan<byte>(vertex.id.b, 16).SequenceEqual(new ReadOnlySpan<byte>(ab.b, 16))
+          && vertex.run == 3 && vertex.said == 1 && vertex.outcome == 2 && vertex.position == 12345
+          && vertex.spare == spare, "EWKB identity, multiplicity, testimony and spare bits");
+
     // JSON: a member read through the one reader.
     var doc = "{\"name\":\"Holmes\",\"n\":221}"u8;
     fixed (byte* d = doc)

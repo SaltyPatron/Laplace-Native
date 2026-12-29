@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+int64_t lp_hilbert_key(uint64_t h){ return (int64_t)(h ^ UINT64_C(0x8000000000000000)); }
+
 void lp_coord_mean(const lp_coord_sum *a, lp_coord *out){ for (int d = 0; d < 4; d++) out->m[d] = a->n ? lp_div128(a->s[d], a->n) : 0; }
 
 void lp_coord_centroid(const lp_coord *c, size_t n, lp_coord *out){

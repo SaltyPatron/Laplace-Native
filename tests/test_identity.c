@@ -185,6 +185,18 @@ static void factors(const lp_tier0_record *t0){
 }
 
 int main(void){
+    uint8_t bytes[4097];
+    for (size_t i = 0; i < sizeof bytes; i++) bytes[i] = (uint8_t)(i % 251);
+    const size_t sizes[] = {0, 1, 63, 64, 65, 1023, 1024, 1025, sizeof bytes};
+    for (size_t i = 0; i < sizeof sizes / sizeof *sizes; i++) {
+        lp_id want, got;
+        blake3_hasher hash; blake3_hasher_init(&hash);
+        blake3_hasher_update(&hash, bytes, sizes[i]); blake3_hasher_finalize(&hash, want.b, sizeof want.b);
+        CHECK(lp_blake3_128(sizes[i] ? bytes : NULL, sizes[i], &got) && lp_id_eq(&want, &got),
+              "raw digest of %zu bytes matches BLAKE3", sizes[i]);
+    }
+    lp_id invalid;
+    CHECK(!lp_blake3_128(NULL, 1, &invalid) && !lp_blake3_128(bytes, 1, NULL), "reject invalid digest arguments");
     ordered_runs();
     const lp_tier0_record *t0 = lp_tier0_map(LAPLACE_TIER0);
     CHECK(t0 != NULL, "cannot map tier 0 at %s", LAPLACE_TIER0);

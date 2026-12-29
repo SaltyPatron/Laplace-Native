@@ -4,6 +4,7 @@
 #include "internal.h"
 #include "blake3.h"
 #include "blake3_impl.h"
+#include <errno.h>
 #include <string.h>
 
 /* The standard BLAKE3 hash of an input, its first 16 bytes. An input of one chunk (1,024 bytes, 64 children), which
@@ -20,6 +21,12 @@ void lp_hash16(const void *in, size_t len, lp_id *out){
     memcpy(last, p + (nb - 1) * BLAKE3_BLOCK_LEN, ll); memset(last + ll, 0, BLAKE3_BLOCK_LEN - ll);
     blake3_compress_xof(cv, last, (uint8_t)ll, 0, (uint8_t)((nb == 1 ? CHUNK_START : 0) | CHUNK_END | ROOT), o);
     memcpy(out->b, o, 16);
+}
+
+bool lp_blake3_128(const uint8_t *data, size_t len, lp_id *out){
+    if (!out || (!data && len)) { errno = EINVAL; return false; }
+    lp_hash16(data, len, out);
+    return true;
 }
 
 void lp_id_codepoint(uint32_t cp, lp_id *out){
