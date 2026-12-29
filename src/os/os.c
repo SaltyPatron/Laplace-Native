@@ -156,7 +156,27 @@ int os_at_thread_exit(void (*fn)(void *), void *arg){
     return 0;
 }
 
-FILE *os_tmpfile(void){ return tmpfile(); }
+FILE *os_tmpfile(void){
+    /* A hardened service may have exactly one writable directory. libc
+     * tmpfile() chooses /tmp even when the service has its own work root.
+     * Keep seekable report and model streams private and disk-backed. */
+    const char *work = getenv("LAPLACE_WORK");
+    if (!work || !*work) return tmpfile();
+    char *name = NULL;
+    if (asprintf(&name, "%s/.laplace-XXXXXX", work) < 0) return NULL;
+    int fd = mkostemp(name, O_CLOEXEC);
+    if (fd < 0 || unlink(name) != 0) {
+        int saved = errno;
+        if (fd >= 0) close(fd);
+        free(name);
+        errno = saved;
+        return NULL;
+    }
+    free(name);
+    FILE *stream = fdopen(fd, "w+b");
+    if (!stream) { int saved = errno; close(fd); errno = saved; }
+    return stream;
+}
 int os_fseek64(FILE *f, int64_t offset, int origin){ return fseeko(f, (off_t)offset, origin); }
 int64_t os_ftell64(FILE *f){ return (int64_t)ftello(f); }
 int64_t os_fsize(FILE *f){

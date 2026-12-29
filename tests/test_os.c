@@ -16,6 +16,8 @@
 #include <windows.h>
 #else
 #include <pthread.h>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -147,15 +149,34 @@ int main(int argc, char **argv){
     }
 
     /* tmpfile + 64-bit stdio helpers + monotonic clock */
+#ifndef _WIN32
+    char *previous_work = getenv("LAPLACE_WORK") ? strdup(getenv("LAPLACE_WORK")) : NULL;
+    char scratch[] = "os-channel-XXXXXX";
+    CHECK(mkdtemp(scratch) != NULL, "private work directory");
+    CHECK(setenv("LAPLACE_WORK", scratch, 1) == 0, "select private work directory");
+#endif
     FILE *tf = os_tmpfile();
     CHECK(tf != NULL, "os_tmpfile");
     if (tf) {
+#ifndef _WIN32
+        struct stat info;
+        CHECK(fstat(fileno(tf), &info) == 0 && info.st_nlink == 0, "channel has no public name");
+        CHECK((fcntl(fileno(tf), F_GETFD) & FD_CLOEXEC) != 0, "channel closed on exec");
+#endif
         CHECK(fwrite("abcdef", 1, 6, tf) == 6, "tmpfile write");
         CHECK(os_fsize(tf) == 6 && os_ftell64(tf) == 6, "os_fsize keeps position");
         CHECK(os_fseek64(tf, 2, SEEK_SET) == 0 && os_ftell64(tf) == 2 && fgetc(tf) == 'c', "os_fseek64");
         os_stdio_linebuf(tf);
         fclose(tf);
     }
+#ifndef _WIN32
+    CHECK(rmdir(scratch) == 0, "private channel left no files");
+    tf = os_tmpfile();
+    CHECK(!tf && errno == ENOENT, "refuse missing work root instead of writing elsewhere");
+    if (tf) fclose(tf);
+    if (previous_work) { setenv("LAPLACE_WORK", previous_work, 1); free(previous_work); }
+    else unsetenv("LAPLACE_WORK");
+#endif
     uint64_t t0 = os_monotonic_ns();
     double d0 = now();
     CHECK(t0 > 0 && d0 > 0.0, "monotonic clock");

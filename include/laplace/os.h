@@ -69,7 +69,8 @@ void os_vm_discard(void *p, size_t bytes);
 int os_at_thread_exit(void (*fn)(void *), void *arg);
 
 /* Temporary binary read/write file removed automatically on close or process termination. Avoids CRT tmpfile()
- * failures in C:\ on Windows. */
+ * failures in C:\ on Windows. On Linux an explicit LAPLACE_WORK selects
+ * the writable directory and must be honored even under ProtectSystem. */
 FILE *os_tmpfile(void);
 
 /* 64-bit file positioning and size without disturbing the cursor. */
