@@ -9,6 +9,17 @@ extern "C" {
 typedef uint64_t lp_mask;
 #define LP_HIGHWAY_RETIRED UINT32_MAX
 
+/* Carrier classes declared in manifest/banks.tsv (bitmask for carrier-checked mask operations). */
+typedef enum {
+    LP_CARRIER_NONE        = 0u,
+    LP_CARRIER_ROW         = 1u << 0, /* kind (shared row-role bits on entity/physicality word 0) */
+    LP_CARRIER_ENTITY      = 1u << 1, /* upos, lexfile, wnframe (entity.mask only) */
+    LP_CARRIER_PHYSICALITY = 1u << 2, /* chess_*, math_* (physicality.mask words 1..3) */
+    LP_CARRIER_OCCURRENCE  = 1u << 3  /* deprel, vnrole (occurrence/vertex metadata, never row masks) */
+} lp_carrier;
+
+LP_API uint32_t lp_bank_carrier(const lp_bank *bank);
+
 /* Modular Highway domain shards:
  *   CORE    (bit 0): Frozen mask banks (kind, upos, deprel, lexfile, vnrole, wnframe) + ISO 639 language
  *                    + part-of-speech tagsets crosswalked to upos (brown, ptb, wordnet-pos, webster-pos)
@@ -116,6 +127,8 @@ LP_API bool lp_mask_clear(lp_mask *mask, const lp_bank *bank);
 /* Merge two carriers, rejecting conflicting enum values and unknown/reserved bits.
  * Flags are unioned. Failure leaves out unchanged. */
 LP_API bool lp_mask_merge(const lp_highway *highway, lp_mask a, lp_mask b, lp_mask *out);
+LP_API bool lp_mask_merge_carrier(const lp_highway *highway, uint32_t allowed_carriers, lp_mask a, lp_mask b, lp_mask *out);
+LP_API bool lp_mask_put_carrier(lp_mask *mask, const lp_bank *bank, uint32_t slot, uint32_t allowed_carriers);
 /* Add the frozen slot identified by id, without allocating or minting an entity.
  * A different enum value already present is a conflict and leaves mask unchanged. */
 LP_API bool lp_mask_add_id(const lp_highway *highway, lp_mask *mask, const lp_id *id);
@@ -131,10 +144,12 @@ LP_API uint64_t lp_mask256_word(const lp_mask256 *mask, uint32_t word);
 LP_API bool     lp_mask256_has_bit(const lp_mask256 *mask, uint32_t bit);
 LP_API bool     lp_mask256_set_bit(lp_mask256 *mask, uint32_t bit);
 LP_API bool     lp_mask256_put(lp_mask256 *mask, const lp_bank *bank, uint32_t slot);
+LP_API bool     lp_mask256_put_carrier(lp_mask256 *mask, const lp_bank *bank, uint32_t slot, uint32_t allowed_carriers);
 LP_API bool     lp_mask256_has(const lp_mask256 *mask, const lp_bank *bank, uint32_t slot);
 LP_API int64_t  lp_mask256_get(const lp_mask256 *mask, const lp_bank *bank);
 LP_API bool     lp_mask256_clear(lp_mask256 *mask, const lp_bank *bank);
 LP_API bool     lp_mask256_merge(const lp_highway *highway, const lp_mask256 *a, const lp_mask256 *b, lp_mask256 *out);
+LP_API bool     lp_mask256_merge_carrier(const lp_highway *highway, uint32_t allowed_carriers, const lp_mask256 *a, const lp_mask256 *b, lp_mask256 *out);
 LP_API bool     lp_mask256_add_id(const lp_highway *highway, lp_mask256 *mask, const lp_id *id);
 
 #ifdef __cplusplus

@@ -358,12 +358,27 @@ bool lp_mask_clear(lp_mask *mask, const lp_bank *bank){
     *mask &= ~field; return true;
 }
 
-bool lp_mask_merge(const lp_highway *h, lp_mask a, lp_mask b, lp_mask *out){
-    if (!h || !out || !h->nbanks) return false;
+uint32_t lp_bank_carrier(const lp_bank *bank){
+    if (!bank || !bank->carrier[0]) return LP_CARRIER_NONE;
+    if (!strcmp(bank->carrier, "row")) return LP_CARRIER_ROW;
+    if (!strcmp(bank->carrier, "entity")) return LP_CARRIER_ENTITY;
+    if (!strcmp(bank->carrier, "physicality")) return LP_CARRIER_PHYSICALITY;
+    if (!strcmp(bank->carrier, "occurrence")) return LP_CARRIER_OCCURRENCE;
+    return LP_CARRIER_NONE;
+}
+
+bool lp_mask_put_carrier(lp_mask *mask, const lp_bank *bank, uint32_t slot, uint32_t allowed_carriers){
+    if (!(lp_bank_carrier(bank) & allowed_carriers)) return false;
+    return lp_mask_put(mask, bank, slot);
+}
+
+bool lp_mask_merge_carrier(const lp_highway *h, uint32_t allowed_carriers, lp_mask a, lp_mask b, lp_mask *out){
+    if (!h || !out || !h->nbanks || !allowed_carriers) return false;
     lp_mask known = 0;
     for (size_t i = 0; i < h->nbanks; i++) {
         const lp_bank *bank = h->bank + i;
         if (bank->offset >= LP_MASK_BITS) continue;
+        if (allowed_carriers != ~0u && !(lp_bank_carrier(bank) & allowed_carriers)) continue;
         lp_mask field = lp_mask_field(bank);
         if (!field || (known & field) || !bank->list) return false;
         known |= field;
@@ -373,6 +388,10 @@ bool lp_mask_merge(const lp_highway *h, lp_mask a, lp_mask b, lp_mask *out){
     }
     if ((a | b) & ~known) return false;
     *out = a | b; return true;
+}
+
+bool lp_mask_merge(const lp_highway *h, lp_mask a, lp_mask b, lp_mask *out){
+    return lp_mask_merge_carrier(h, ~0u, a, b, out);
 }
 
 bool lp_mask_add_id(const lp_highway *h, lp_mask *mask, const lp_id *id){
@@ -477,11 +496,17 @@ bool lp_mask256_clear(lp_mask256 *mask, const lp_bank *bank){
     return true;
 }
 
-bool lp_mask256_merge(const lp_highway *h, const lp_mask256 *a, const lp_mask256 *b, lp_mask256 *out){
-    if (!h || !a || !b || !out || !h->nbanks) return false;
+bool lp_mask256_put_carrier(lp_mask256 *mask, const lp_bank *bank, uint32_t slot, uint32_t allowed_carriers){
+    if (!(lp_bank_carrier(bank) & allowed_carriers)) return false;
+    return lp_mask256_put(mask, bank, slot);
+}
+
+bool lp_mask256_merge_carrier(const lp_highway *h, uint32_t allowed_carriers, const lp_mask256 *a, const lp_mask256 *b, lp_mask256 *out){
+    if (!h || !a || !b || !out || !h->nbanks || !allowed_carriers) return false;
     uint64_t known[LP_MASK256_WORDS] = { 0, 0, 0, 0 };
     for (size_t i = 0; i < h->nbanks; i++) {
         const lp_bank *bank = h->bank + i;
+        if (allowed_carriers != ~0u && !(lp_bank_carrier(bank) & allowed_carriers)) continue;
         uint32_t w = lp_bank_word(bank);
         uint64_t field = lp_bank_word_field(bank);
         if (w >= LP_MASK256_WORDS || !field || (known[w] & field) || !bank->list) return false;
@@ -495,6 +520,10 @@ bool lp_mask256_merge(const lp_highway *h, const lp_mask256 *a, const lp_mask256
     }
     for (uint32_t w = 0; w < LP_MASK256_WORDS; w++) out->w[w] = a->w[w] | b->w[w];
     return true;
+}
+
+bool lp_mask256_merge(const lp_highway *h, const lp_mask256 *a, const lp_mask256 *b, lp_mask256 *out){
+    return lp_mask256_merge_carrier(h, ~0u, a, b, out);
 }
 
 bool lp_mask256_add_id(const lp_highway *h, lp_mask256 *mask, const lp_id *id){

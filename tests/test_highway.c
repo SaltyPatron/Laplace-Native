@@ -267,6 +267,42 @@ static void banks_check(const lp_highway *h, const lp_tier0_record *t0){
         a = b = 0; lp_mask_put(&a, kind, LP_KIND_CLAIM); lp_mask_put(&b, kind, LP_KIND_RECORD);
         CHECK(lp_mask_merge(h, a, b, &merged) && lp_mask_has(merged, kind, LP_KIND_CLAIM)
               && lp_mask_has(merged, kind, LP_KIND_RECORD) && lp_mask_get(merged, kind) == -2, "row roles union without losing either flag");
+        /* Carrier-typed mask algebra (Laplace-Native#56): reject cross-carrier & occurrence bits on row masks. */
+        const lp_bank *deprel_bank = lp_highway_bank(h, "deprel");
+        const lp_bank *chess_game = lp_highway_bank(h, "chess_game");
+        const lp_bank *math_domain = lp_highway_bank(h, "math_domain");
+        CHECK(lp_bank_carrier(kind) == LP_CARRIER_ROW && lp_bank_carrier(upos) == LP_CARRIER_ENTITY &&
+              (!deprel_bank || lp_bank_carrier(deprel_bank) == LP_CARRIER_OCCURRENCE) &&
+              (!chess_game || lp_bank_carrier(chess_game) == LP_CARRIER_PHYSICALITY) &&
+              (!math_domain || lp_bank_carrier(math_domain) == LP_CARRIER_PHYSICALITY),
+              "lp_bank_carrier classifies row, entity, occurrence, and physicality banks accurately");
+        lp_mask ent = 0, occ_bits = 0;
+        CHECK(lp_mask_put_carrier(&ent, upos, 7, LP_CARRIER_ENTITY | LP_CARRIER_ROW) &&
+              lp_mask_put_carrier(&ent, kind, LP_KIND_CLAIM, LP_CARRIER_ENTITY | LP_CARRIER_ROW),
+              "entity carrier accepts entity + row banks");
+        if (deprel_bank) {
+            CHECK(!lp_mask_put_carrier(&ent, deprel_bank, 0, LP_CARRIER_ENTITY | LP_CARRIER_ROW),
+                  "entity carrier rejects occurrence bank writes");
+            lp_mask_put(&occ_bits, deprel_bank, 0);
+            merged = before;
+            CHECK(!lp_mask_merge_carrier(h, LP_CARRIER_ENTITY | LP_CARRIER_ROW, ent, occ_bits, &merged) && merged == before,
+                  "entity carrier merge rejects occurrence bits");
+        }
+        lp_mask256 p256, p256_b, p256_out, p256_ent;
+        lp_mask256_zero(&p256); lp_mask256_zero(&p256_b); lp_mask256_zero(&p256_out); lp_mask256_zero(&p256_ent);
+        CHECK(lp_mask256_put_carrier(&p256, kind, LP_KIND_CLAIM, LP_CARRIER_PHYSICALITY | LP_CARRIER_ROW) &&
+              !lp_mask256_put_carrier(&p256, upos, 7, LP_CARRIER_PHYSICALITY | LP_CARRIER_ROW),
+              "physicality carrier accepts row kind and rejects entity upos");
+        if (chess_game && math_domain) {
+            CHECK(lp_mask256_put_carrier(&p256, chess_game, 0, LP_CARRIER_PHYSICALITY | LP_CARRIER_ROW) &&
+                  lp_mask256_put_carrier(&p256_b, math_domain, 0, LP_CARRIER_PHYSICALITY | LP_CARRIER_ROW) &&
+                  lp_mask256_merge_carrier(h, LP_CARRIER_PHYSICALITY | LP_CARRIER_ROW, &p256, &p256_b, &p256_out) &&
+                  lp_mask256_has(&p256_out, chess_game, 0) && lp_mask256_has(&p256_out, math_domain, 0),
+                  "physicality carrier merges high-word chess + math banks cleanly");
+        }
+        lp_mask256_put(&p256_ent, upos, 7);
+        CHECK(!lp_mask256_merge_carrier(h, LP_CARRIER_PHYSICALITY | LP_CARRIER_ROW, &p256, &p256_ent, &p256_out),
+              "physicality carrier merge rejects entity upos bits");
     }
     if (occupied != UINT64_MAX) {
         lp_mask unknown = ~occupied & (UINT64_C(0) - ~occupied);
