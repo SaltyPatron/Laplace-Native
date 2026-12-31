@@ -77,6 +77,16 @@ int main(void){
               && lp_id_eq(&cp.subj, &vocab[0]) && lp_id_eq(&cp.rel, &vocab[0]) && lp_id_eq(&cp.obj, &vocab[2]),
               "lp_claim_decode RLE run>=2");
 
+        /* Aligned lexical-layer bundle: [subj, name(TUPLE), pos(TUPLE), flag(TUPLE, run=2)]
+         * preserves arity=5 and multiplicity without exposing slot 1 as a relation predicate (#197). */
+        lp_id l_ids[4] = { vocab[0], vocab[1], vocab[2], vocab[3] };
+        uint64_t l_m[4] = { lp_m_full(1, 0, 0, 0), lp_m_full(1, LP_SAID_TUPLE, 0, 0),
+                            lp_m_full(1, LP_SAID_TUPLE, 0, 0), lp_m_full(2, LP_SAID_TUPLE, 0, 0) };
+        size_t llen = lp_ewkb_runs(l_ids, l_m, 4, cbuf, sizeof cbuf);
+        CHECK(lp_claim_decode(lp_path_of(cbuf, llen), &cp) && cp.arity == 5 && !cp.has_relation
+              && lp_id_eq(&cp.subj, &vocab[0]) && lp_id_eq(&cp.obj, &vocab[3]),
+              "lp_claim_decode excludes LP_SAID_TUPLE aligned layer from relation predicates");
+
         /* Separator-skipping follows_ex / precedes_ex */
         lp_id out_n[4]; bool hit_end = false, hit_start = false;
         size_t nf = lp_path_follows_ex(p, &vocab[0], 1, skip_match, &sp, out_n, 4, &hit_end);

@@ -194,8 +194,11 @@ bool lp_claim_decode(lp_path p, lp_claim_parts *out){
     out->obj = lp_path_id(p, p.n - 1);
     out->arity = np > UINT32_MAX ? UINT32_MAX : (uint32_t)np;
     if (np >= 3) {
-        out->has_relation = true;
-        out->rel = lp_path_run(p, 0) >= 2u ? out->subj : lp_path_id(p, 1);
+        size_t pred_v = lp_path_run(p, 0) >= 2u ? 0u : 1u;
+        if (lp_path_said(p, pred_v) == 0u) {
+            out->has_relation = true;
+            out->rel = lp_path_id(p, pred_v);
+        }
     }
     return true;
 }
