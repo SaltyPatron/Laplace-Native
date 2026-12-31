@@ -130,7 +130,7 @@ static int sparse_modes(const Sparse &L, const Vector &s,
     }
     std::vector<Index> order((size_t)k);
     std::iota(order.begin(),order.end(),Index(0));
-    std::stable_sort(order.begin(),order.end(),[&](Index a,Index b){return ev[a]<ev[b];});
+    std::sort(order.begin(),order.end(),[&](Index a,Index b){return ev[a]<ev[b] || (ev[a]==ev[b] && a<b);});
     Eigen::Map<RowMat> out(Y,n,k);
     for (Index j=0;j<k;j++) {
         const Index p=order[(size_t)j];
