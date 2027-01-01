@@ -1,6 +1,7 @@
 /* The highway: the types as the resources list them, read back from the records by slot and by ID, and the edges. */
 #include "laplace/laplace.h"
 #include "laplace/highway.h"
+#include "laplace/relation.h"
 #include "check.h"
 #include <string.h>
 
@@ -387,7 +388,18 @@ int main(void){
     if (any) { CHECK(e[0].to < vn->count, "an edge lands inside the list it names"); }
     (void)n;
     const lp_bank *kb = lp_highway_bank(h, "kind"), *ub = lp_highway_bank(h, "upos"), *db = lp_highway_bank(h, "deprel");
-    CHECK(kb && kb->list && kb->list->count == 4 && kb->flags && !strcmp(kb->carrier, "row") && kb->width == 8, "kind: four named row roles in the flag field");
+    static const char *const roles[] = { "claim", "record", "tuple", "file", "relation" };
+    const uint32_t role_count = sizeof roles / sizeof *roles;
+    CHECK(kb && kb->list && kb->list->count == role_count && kb->flags && !strcmp(kb->carrier, "row")
+          && kb->width == 8 && kb->offset == 0, "kind: frozen row roles occupy the low flag byte");
+    CHECK(LP_KIND_RELATION == 4, "Engine and PostgreSQL share the frozen relation slot");
+    if (kb && kb->list) for (uint32_t slot = 0; slot < role_count; slot++) {
+        lp_mask value = 0;
+        const char *key = lp_highway_identifier(h, kb->list, slot);
+        CHECK(key && !strcmp(key, roles[slot]), "kind slot %u names %s", slot, roles[slot]);
+        CHECK(lp_mask_put(&value, kb, slot) && value == (UINT64_C(1) << slot)
+              && lp_mask_has(value, kb, slot), "kind role %s retains its flag", roles[slot]);
+    }
     CHECK(ub && ub->list == upos && ub->flags && ub->width == 17 && ub->offset == 8 && !strcmp(ub->group, "lexical") && !strcmp(ub->carrier, "entity"), "upos: 17-bit lexical flag bank on the entity");
     CHECK(db && !strcmp(db->group, "structural") && !strcmp(db->carrier, "occurrence"), "deprel: a structural bank on the occurrence");
     const lp_bank *fb = lp_highway_bank(h, "wnframe"); const lp_list *wnframe = lp_highway_list(h, "wnframe");     /* WordNet's verb frames: what a verb sense is used in */
