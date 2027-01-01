@@ -2,6 +2,7 @@
 #include "laplace/laplace.h"
 #include "laplace/tier0.h"
 #include "laplace/highway.h"
+#include "laplace/relation.h"
 #include "laplace/consensus.h"
 #include "laplace/geometry.h"
 #include "laplace/perfcache.h"

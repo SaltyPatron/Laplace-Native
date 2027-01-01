@@ -23,7 +23,8 @@ const apiIncludes = [...apiCSrc.matchAll(/^\s*#include\s+"([^"]+)"/gm)].map(m =>
 const argv = process.argv.slice(2);
 const checkOnly = argv.includes('--check');
 const posArgs = argv.filter(a => a !== '--check');
-if (checkOnly) {
+// Generation and verification must reject the same missing public headers.
+{
     const publicHeaders = fs.readdirSync(path.join(repoRoot, 'include/laplace'))
         .filter(f => f.endsWith('.h') && f !== 'os.h')
         .map(f => `laplace/${f}`).sort();
