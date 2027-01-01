@@ -27,3 +27,11 @@ prepared=$(bash "$(dirname "$0")/ci-prepared-inputs.sh")
 export LAPLACE_TIER0="$prepared/tier0.bin" LAPLACE_FLAGS="$prepared/tier0.flags" LAPLACE_HIGHWAY="$prepared/tier0.highway"
 cmake --preset "$preset" -DLAPLACE_TIER0="$LAPLACE_TIER0" -DLAPLACE_EIGEN_DIR="$LAPLACE_EIGEN_DIR" -DLAPLACE_SPECTRA_DIR="$LAPLACE_SPECTRA_DIR"
 cmake --build --preset "$preset"
+if [[ "$preset" = icx-release ]]; then
+  # CTest otherwise succeeds when dotnet or the ABI target was missing at configure time.
+  CC=icx node tools/csharp/generate.mjs --check
+  ctest --test-dir "$LAPLACE_BUILD/Laplace-Native/$preset" --show-only=json-v1 |
+    python3 -c 'import json,sys
+if not any(test["name"] == "csharp_abi" for test in json.load(sys.stdin)["tests"]):
+    sys.exit("icx-release did not register the csharp_abi test")'
+fi
