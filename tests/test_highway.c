@@ -300,6 +300,17 @@ static void banks_check(const lp_highway *h, const lp_tier0_record *t0){
                   lp_mask256_merge_carrier(h, LP_CARRIER_PHYSICALITY | LP_CARRIER_ROW, &p256, &p256_b, &p256_out) &&
                   lp_mask256_has(&p256_out, chess_game, 0) && lp_mask256_has(&p256_out, math_domain, 0),
                   "physicality carrier merges high-word chess + math banks cleanly");
+            lp_mask256 b_or, b_and, b_diff;
+            lp_mask256_or(&p256, &p256_b, &b_or);
+            lp_mask256_and(&b_or, &p256_b, &b_and);
+            lp_mask256_andnot(&b_or, &p256_b, &b_diff);
+            CHECK(lp_mask256_popcount(&p256) == 2 && lp_mask256_popcount(&p256_b) == 1 &&
+                  lp_mask256_popcount(&b_or) == 3 && lp_mask256_popcount(&b_and) == 1 &&
+                  lp_mask256_popcount(&b_diff) == 2 &&
+                  lp_mask256_contains_all(&b_or, &p256) && lp_mask256_contains_all(&b_or, &p256_b) &&
+                  !lp_mask256_contains_all(&p256, &p256_b) &&
+                  lp_mask256_intersects(&b_or, &p256_b) && !lp_mask256_intersects(&p256, &p256_b),
+                  "lp_mask256 bitwise helpers (and/or/andnot/intersects/contains_all/popcount) work across words 0..3");
         }
         lp_mask256_put(&p256_ent, upos, 7);
         CHECK(!lp_mask256_merge_carrier(h, LP_CARRIER_PHYSICALITY | LP_CARRIER_ROW, &p256, &p256_ent, &p256_out),

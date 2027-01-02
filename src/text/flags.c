@@ -441,6 +441,55 @@ bool lp_mask256_set_bit(lp_mask256 *mask, uint32_t bit){
     return true;
 }
 
+void lp_mask256_and(const lp_mask256 *a, const lp_mask256 *b, lp_mask256 *out){
+    if (!out) return;
+    if (!a || !b) { lp_mask256_zero(out); return; }
+    for (uint32_t w = 0; w < LP_MASK256_WORDS; w++) out->w[w] = a->w[w] & b->w[w];
+}
+
+void lp_mask256_or(const lp_mask256 *a, const lp_mask256 *b, lp_mask256 *out){
+    if (!out) return;
+    for (uint32_t w = 0; w < LP_MASK256_WORDS; w++)
+        out->w[w] = (a ? a->w[w] : 0) | (b ? b->w[w] : 0);
+}
+
+void lp_mask256_andnot(const lp_mask256 *a, const lp_mask256 *b, lp_mask256 *out){
+    if (!out) return;
+    for (uint32_t w = 0; w < LP_MASK256_WORDS; w++)
+        out->w[w] = (a ? a->w[w] : 0) & ~(b ? b->w[w] : 0);
+}
+
+bool lp_mask256_intersects(const lp_mask256 *a, const lp_mask256 *b){
+    if (!a || !b) return false;
+    uint64_t any = 0;
+    for (uint32_t w = 0; w < LP_MASK256_WORDS; w++) any |= (a->w[w] & b->w[w]);
+    return any != 0;
+}
+
+bool lp_mask256_contains_all(const lp_mask256 *mask, const lp_mask256 *required){
+    if (!required) return true;
+    if (!mask) {
+        for (uint32_t w = 0; w < LP_MASK256_WORDS; w++) if (required->w[w]) return false;
+        return true;
+    }
+    for (uint32_t w = 0; w < LP_MASK256_WORDS; w++) {
+        if ((mask->w[w] & required->w[w]) != required->w[w]) return false;
+    }
+    return true;
+}
+
+uint32_t lp_mask256_popcount(const lp_mask256 *mask){
+    if (!mask) return 0;
+    uint32_t total = 0;
+    for (uint32_t w = 0; w < LP_MASK256_WORDS; w++) {
+        uint64_t v = mask->w[w];
+        v = v - ((v >> 1) & UINT64_C(0x5555555555555555));
+        v = (v & UINT64_C(0x3333333333333333)) + ((v >> 2) & UINT64_C(0x3333333333333333));
+        total += (uint32_t)((((v + (v >> 4)) & UINT64_C(0x0f0f0f0f0f0f0f0f)) * UINT64_C(0x0101010101010101)) >> 56);
+    }
+    return total;
+}
+
 static bool mask256_slot(const lp_bank *bank, uint32_t slot, uint32_t *word_out, uint64_t *encoded){
     uint32_t w = lp_bank_word(bank);
     uint64_t field = lp_bank_word_field(bank);

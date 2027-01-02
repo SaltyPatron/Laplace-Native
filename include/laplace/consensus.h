@@ -10,7 +10,7 @@ extern "C" {
 /* A record vertex immediately before a claim names its declared shared
  * dependence class. Its entity is the canonical text of a registry label;
  * it changes the observation's root and trust, never the corpus witness.
- * Role 6 remains reserved; append this role in the existing three-bit field. */
+ * Role 6 is LP_SAID_VOICE; role 7 (LP_SAID_DEPENDENCE) completes the existing three-bit field. */
 #define LP_SAID_DEPENDENCE 7u
 LP_API const lp_trust_class *lp_trust_class_for_id(lp_text *text, const lp_id *id);
 

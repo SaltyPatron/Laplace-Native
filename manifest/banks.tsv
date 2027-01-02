@@ -1,4 +1,4 @@
-# Disjoint fields in the single uint64 carrier on entity and physicality.
+# Disjoint fields across the 64-bit entity carrier (Word 0, bits 0..63) and 256-bit physicality mask256 carrier (Words 0..3, bits 0..255).
 # Flag banks store one true/false bit per slot (bit = offset + slot), OR-combinable
 # and GIN-indexed via laplace_mask_ops. Enum banks store slot+1 (zero means absent).
 # Slot identities are compositions of the key text in slots/LIST.tsv.
