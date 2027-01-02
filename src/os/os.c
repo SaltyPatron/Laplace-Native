@@ -10,6 +10,7 @@
 #endif
 
 #include "laplace/os.h"
+#include "laplace/os/files.h"
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -93,6 +94,10 @@ static void run_exit_list(os_exit_node *head){
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+
+int os_stat(const char *path, struct stat *info){ return stat(path, info); }
+FILE *os_fopen(const char *path, const char *mode){ return fopen(path, mode); }
+int os_open_read(const char *path){ return open(path, O_RDONLY); }
 
 void *os_dl_open(const char *path){ return dlopen(path, RTLD_NOW | RTLD_LOCAL); }
 void *os_dl_sym(void *lib, const char *symbol){ return dlsym(lib, symbol); }
@@ -301,8 +306,8 @@ int os_run_captured(char *const argv[], int timeout_s, size_t cap, char **out, i
 
 static wchar_t *wide(const char *s){
     if (!s) return NULL;
-    int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0); if (n <= 0) return NULL;
-    wchar_t *w = malloc(sizeof(wchar_t) * (size_t)n); if (w) MultiByteToWideChar(CP_UTF8, 0, s, -1, w, n);
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, NULL, 0); if (n <= 0) return NULL;
+    wchar_t *w = malloc(sizeof(wchar_t) * (size_t)n); if (w) MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, w, n);
     return w;
 }
 static char *narrow(const wchar_t *w){
@@ -310,6 +315,30 @@ static char *narrow(const wchar_t *w){
     int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL); if (n <= 0) return NULL;
     char *s = malloc((size_t)n); if (s) WideCharToMultiByte(CP_UTF8, 0, w, -1, s, n, NULL, NULL);
     return s;
+}
+
+int os_stat(const char *path, struct stat *info){
+    wchar_t *w = wide(path);
+    if (!w) { errno = EINVAL; return -1; }
+    int rc = _wstat64(w, info);
+    free(w);
+    return rc;
+}
+FILE *os_fopen(const char *path, const char *mode){
+    wchar_t *w = wide(path), *m = wide(mode);
+    FILE *file = NULL;
+    if (w && m) file = _wfopen(w, m);
+    else errno = EINVAL;
+    free(m);
+    free(w);
+    return file;
+}
+int os_open_read(const char *path){
+    wchar_t *w = wide(path);
+    if (!w) { errno = EINVAL; return -1; }
+    int fd = _wopen(w, _O_RDONLY | _O_BINARY | _O_NOINHERIT);
+    free(w);
+    return fd;
 }
 
 static char dl_err[512];
@@ -625,7 +654,7 @@ int statx(int dirfd, const char *path, int flags, unsigned int mask, struct stat
 #include <sys/wait.h>
 #include <glob.h>
 static int walk(char *path, size_t len, int level, int (*fn)(const char *, const struct stat *, int, struct FTW *), int flags){
-    struct stat st; int type = stat(path, &st) ? FTW_NS : S_ISDIR(st.st_mode) ? FTW_D : FTW_F;
+    struct stat st; int type = os_stat(path, &st) ? FTW_NS : S_ISDIR(st.st_mode) ? FTW_D : FTW_F;
     const char *slash = strrchr(path, '/'); struct FTW fw = { slash ? (int)(slash - path + 1) : 0, level };
     int r = fn(path, &st, type, &fw);
     if (flags & FTW_ACTIONRETVAL) { if (r == FTW_STOP) return FTW_STOP; if (r == FTW_SKIP_SUBTREE || r == FTW_SKIP_SIBLINGS || type != FTW_D) return r == FTW_SKIP_SIBLINGS ? r : 0; }
@@ -770,7 +799,32 @@ long long readlink(const char *path, char *buf, size_t size){
     return k;                                           /* not terminated, as readlink(2) */
 }
 int setenv(const char *name, const char *value, int overwrite){ if (!overwrite && getenv(name)) return 0; return _putenv_s(name, value) ? -1 : 0; }
-char *realpath(const char *path, char *resolved){ char *r = _fullpath(resolved, path, 4096); if (r) os_slashes(r); return r; }
+char *realpath(const char *path, char *resolved){
+    /* Resolve existing files and directories through the handle so that
+     * junctions and symlinks cannot be mistaken for children of the root. */
+    wchar_t *w = wide(path);
+    if (!w) { errno = EINVAL; return NULL; }
+    HANDLE h = CreateFileW(w, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    free(w);
+    if (h == INVALID_HANDLE_VALUE) { errno = ENOENT; return NULL; }
+    wchar_t full[4096];
+    DWORD n = GetFinalPathNameByHandleW(h, full, 4096, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+    CloseHandle(h);
+    if (!n || n >= 4096) { errno = n ? ENAMETOOLONG : EIO; return NULL; }
+    wchar_t *start = full;
+    if (!wcsncmp(full, L"\\\\?\\UNC\\", 8)) { start = full + 6; *start = L'\\'; }
+    else if (!wcsncmp(full, L"\\\\?\\", 4)) start += 4;
+    char *s = narrow(start);
+    if (!s) { errno = EILSEQ; return NULL; }
+    size_t size = strlen(s) + 1;
+    if (size > 4096) { free(s); errno = ENAMETOOLONG; return NULL; }
+    os_slashes(s);
+    if (!resolved) return s;
+    memcpy(resolved, s, size);
+    free(s);
+    return resolved;
+}
 int glob(const char *pattern, int flags, int (*errfunc)(const char *, int), glob_t *g){
     (void)flags; (void)errfunc; os_list l; os_glob(pattern, &l);
     g->gl_pathc = l.n; g->gl_pathv = l.item; g->gl_offs = 0; return l.n ? 0 : 3;   /* GLOB_NOMATCH */

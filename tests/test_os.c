@@ -6,6 +6,8 @@
 #endif
 #endif
 #include "laplace/os.h"
+#include "laplace/os/files.h"
+#include <unistd.h>
 #include "check.h"
 #include <errno.h>
 #include <locale.h>
@@ -18,7 +20,6 @@
 #include <pthread.h>
 #include <fcntl.h>
 #include <sys/stat.h>
-#include <unistd.h>
 #endif
 
 static volatile int exit_order[4];
@@ -78,6 +79,25 @@ int main(int argc, char **argv){
     snprintf(tmp_path, sizeof tmp_path, "/tmp/laplace-os-test-%d.log", (int)getpid());
 #endif
     os_slashes(tmp_path);
+    {
+        const char *tail = "-\xc3\xae-\xe4\xb8\x80-\xf0\x9f\x98\x80";
+        char path[4096], full[4096], buf[4] = {0};
+        struct stat st;
+        snprintf(path, sizeof path, "%s%s", tmp_path, tail);
+        FILE *f = os_fopen(path, "wb");
+        CHECK(f != NULL, "create UTF-8 path");
+        if (f) {
+            CHECK(fwrite("a\0\nb", 1, 4, f) == 4, "write exact file bytes");
+            fclose(f);
+            CHECK(os_stat(path, &st) == 0 && st.st_size == 4, "UTF-8 file size");
+            CHECK(realpath(path, full) && strstr(full, tail), "UTF-8 canonical path");
+            int fd = os_open_read(path);
+            CHECK(fd >= 0 && read(fd, buf, 4) == 4 && !memcmp(buf, "a\0\nb", 4), "UTF-8 binary read");
+            if (fd >= 0) close(fd);
+            CHECK(os_rename(path, tmp_path) == 0, "rename UTF-8 path");
+            remove(tmp_path);
+        }
+    }
 
     {
         char *av[] = { exe, "child-exit", "7", NULL };
